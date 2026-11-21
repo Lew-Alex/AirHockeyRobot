@@ -6,24 +6,46 @@ export, build the separate [Air Hockey Recorder](recorder/README.md).
 
 ## Phone controls
 
-The camera occupies the screen above one row of two click buttons and the camera-mode selector:
+The app uses a dark Material You theme (wallpaper-derived colours on Android 12+).
+The camera occupies the screen above a bottom panel with a pair of connected
+toggle buttons, a camera-mode dropdown and a status line plus Calibrate button:
 
-- **USB tracking: On/Off** starts/stops C++ tracking and the TCP coordinate output.
-- **Preview: On/Off** shows/hides the camera image. With preview off, USB tracking continues.
-- **Camera mode** chooses a resolution and requested frame rate reported by the phone.
+- **USB tracking** (toggle) starts/stops C++ tracking and the TCP coordinate output.
+- **Preview** (toggle) shows/hides the camera image. With preview off, USB tracking continues.
+- **Calibrate** starts table calibration; it turns tracking and preview on if needed.
+- **Camera mode** dropdown chooses a resolution and requested frame rate reported by the phone.
+- The status line reads `Table calibrated · long-press to clear` or
+  `Table not calibrated`.
+
+Calibration asks for the puck on each of the four face-off circles in order
+(robot-end left, robot-end right, human-end right, human-end left) and averages
+detections for about half a second per press of **Capture**. The bottom panel swaps
+to a stepper showing the current step, a progress bar, instructions and any failure
+message; **Back** and **Cancel** edit or abandon the flow. Once solved, a cyan table
+grid with ROBOT/HUMAN labels is drawn on the preview and the stream gains
+`table_x`/`table_y` in circle units (the four circle centres are the unit square).
+A `table x.xx, y.yy` readout pill appears at the bottom-left of the preview while a
+calibrated puck is detected. A calibration is saved per camera mode;
+**long-press Calibrate** (then labelled **Recalibrate**) deletes the one for the
+current mode. Calibrations are valid only for the camera mode and tripod position
+they were made in.
 
 The green ring marks detections on displayed frames. There is no header, preview stats
 panel, miniature position box, recording button, shutter slider or Python toggle.
-With both buttons off, the camera is closed. Camera errors use a toast instead of
-adding another permanent UI panel.
+With both toggles off, the camera is closed. Camera errors appear as snackbar
+messages above the bottom panel instead of another permanent UI panel.
 
 ## Build elsewhere
 
 Use Android Studio, JDK 17, Android SDK Platform 35, **NDK 28.2.13676358** and
 **CMake 3.22.1**. Open this directory (`src/AndroidApp`) in Android Studio. The
-pinned versions are AGP 8.7.3, Kotlin 2.0.21 and Gradle 8.9. If a Gradle wrapper
-script/JAR is missing, generate the wrapper on the build machine using
-`gradle wrapper --gradle-version 8.9`.
+pinned versions are AGP 8.7.3, Kotlin 2.0.21 and Gradle 8.9. The app depends on
+Material Components 1.14.0, so the first build needs internet access to download
+it. If a Gradle wrapper script/JAR is missing, generate the wrapper on the build
+machine using `gradle wrapper --gradle-version 8.9`.
+
+Preview sizing diagnostics (lifecycle, TextureView and EGL surface sizes, transform
+matrix) are logged permanently: `adb logcat -s PreviewDiag`.
 
 No Python installation or pip dependencies are needed to build or run the Android
 app. Chaquopy, NumPy/OpenCV wheels and Media3 were removed from this app. Python is
@@ -121,7 +143,12 @@ A disconnected receiver does not stop the camera. No old coordinates are replaye
 | `previous_publish_ms`, `previous_preview_ms`, `previous_frame_work_ms` | Prior frame's formatting/enqueue, display work and complete worker duration. |
 | `preview_target_fps` | 60 fps display target; never a coordinate-stream cap. |
 | `socket_*_messages` | Per-client aggregate offered/written/replaced counters. Test with one reader for simple interpretation. |
-| `pipeline_revision`, `stream_revision` | 3 and 5 for this minimal native app. |
+| `table_calibrated` | True when a table calibration is active. |
+| `table_x`, `table_y` | Puck position on the table in `table_units`, or JSON null. |
+| `table_units` | `circle_units` (the four face-off circle centres are the unit square). |
+| `table_calibration_id` | Epoch-ms id of the active calibration, or JSON null. |
+| `table_calibration_rms` | Fit error in table units, or JSON null for a 4-point solve. |
+| `pipeline_revision`, `stream_revision` | 3 and 6 for this minimal native app. |
 
 The report separates actual received message/position rates from phone-reported rates.
 Missing detections can make valid-position rate lower than message rate. Frame-ID gaps
@@ -134,8 +161,9 @@ Sensor age additionally requires REALTIME sensor timestamps. Do not subtract raw
 and laptop clocks; inspect the report's round-trip and offset-uncertainty values.
 A reported 180 ms has not been attributed to a specific stage without a device report.
 
-These are image coordinates, not calibrated table coordinates. Table calibration and
-rolling-shutter correction remain separate work.
+`x`/`y` are image coordinates; `table_x`/`table_y` are the calibrated table
+coordinates in circle units, valid only for the camera mode and tripod position the
+calibration was made in. Rolling-shutter correction remains separate work.
 
 ## Validation
 
@@ -156,8 +184,23 @@ g++ -std=c++17 -O3 -Wall -Wextra -pedantic -I app/src/main/cpp app/src/main/cpp/
 Standalone Kotlin test sources cover coordinate rotation, packed-mask detection,
 cadence (including a 60 Hz preview target), rate windows and socket output.
 
+Table calibration and the capture-point averager:
+
+```sh
+kotlinc shared/src/main/java/com/example/fastcam/{TableGeometry,TableCalibration,PointAverager}.kt tools/TableCalibrationTest.kt -include-runtime -d app/build/calibration-tests.jar
+java -cp app/build/calibration-tests.jar com.example.fastcam.TableCalibrationTest
+```
+
 Required phone checks: camera permission grant/deny; both buttons individually and
 together; each camera mode; smooth preview and circle alignment at all corners;
 preview off with USB still receiving; USB off with camera preview still working;
 both off closing the camera; rapid toggles; background/resume; mode changes while
 connected; receiver reconnect; and preview-on/off rate/latency comparisons at 60/120/240 fps.
+
+Calibration phone checks: readout shows about (0,0), (1,0), (1,1) and (0,1) ±0.01
+with the puck on each face-off circle; the centre line reads y≈0.5; the grid passes
+through the circle centres; moving the tripod and recalibrating gives the same
+readings; each failure message can be triggered (move the puck during capture, visit
+the circles in the wrong order, capture with no puck); stream rates at 120 and 240 fps
+are unchanged compared with before calibration; and focus/stabilisation stay locked in
+high-speed modes.

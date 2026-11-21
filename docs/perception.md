@@ -65,8 +65,13 @@ policy should learn strategy.
    and use the same values in the filter and the simulator. Check the filter's
    prediction error on recorded tracks before training on it.
 
-## Table calibration (not implemented)
+## Table calibration
 
-Four ArUco markers at the table corners give an image-to-table homography. Markers
-should be flat, rigid, fully visible and outside the playable area. A red puck is
-hard to separate from a red table, so use a contrasting matte marker.
+Implemented in the Android tracker (`src/AndroidApp`): the user places the puck on
+each of the four face-off circles and the phone solves a homography from sensor
+pixels to table coordinates (circle units; the four circle centres are the unit
+square). Calibration is per camera mode and tripod position.
+
+ArUco markers at the table corners were considered but not pursued: placing the
+puck on known circles needs no printed markers, and a red puck is hard to separate
+from a red table anyway.

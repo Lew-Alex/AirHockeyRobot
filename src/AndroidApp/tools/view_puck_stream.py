@@ -237,7 +237,8 @@ class StreamStats:
                 "pipeline_stage_ms": {key: self._summary(list(values)) for key, values in self.stage_ms.items()},
                 "latest_pipeline": {key: (self.latest or {}).get(key) for key in (
                     "tracker", "pipeline_revision", "requested_fps", "preview_enabled", "readback_bytes",
-                    "analysis_width", "analysis_height", "sampling_limit_fps", "stream_revision", "detector_backend", "preview_target_fps")},
+                    "analysis_width", "analysis_height", "sampling_limit_fps", "stream_revision", "detector_backend", "preview_target_fps",
+                    "table_calibrated", "table_units", "table_calibration_id")},
                 "clock_sync": dict(self.clock_summary),
                 "estimated_latency_ms": {key: self._summary(list(values)) for key, values in self.latency_ms.items()},
                 "latest_phone_transport": {key: (self.latest or {}).get(key) for key in (
@@ -362,11 +363,21 @@ def run_self_test():
     stats.add({"detected": True, "x": 12, "y": 24, "frame_id": 1,
                "processing_ms": 4, "source_fps": 59.9,
                "timestamp_ns": 999999999999, "frame_age_ms": 9999,
-               "timestamp_source": "UNKNOWN"}, arrival=10)
+               "timestamp_source": "UNKNOWN",
+               "table_calibrated": True, "table_x": 0.5, "table_y": 0.25,
+               "table_units": "circle_units", "table_calibration_id": 1720000000000,
+               "table_calibration_rms": None}, arrival=10)
     stats.add({"detected": False, "x": None, "y": None, "frame_id": 3,
                "processing_ms": 6, "source_fps": 60,
-               "timestamp_source": "REALTIME", "frame_age_ms": 8}, arrival=11)
+               "timestamp_source": "REALTIME", "frame_age_ms": 8,
+               "table_calibrated": False, "table_x": None, "table_y": None,
+               "table_units": "circle_units", "table_calibration_id": None,
+               "table_calibration_rms": None}, arrival=11)
     snap = stats.snapshot(now=12)
+    latest = snap["latest_pipeline"]
+    assert latest["table_calibrated"] is False
+    assert latest["table_units"] == "circle_units"
+    assert latest["table_calibration_id"] is None
     assert snap["received_messages"] == 2
     assert snap["detected_messages"] == 1
     assert snap["detection_ratio"] == 0.5
@@ -454,6 +465,12 @@ def _gui(stats, stop, duration, errors, report_path, live=False):
             canvas.create_oval(x - 8, y - 8, x + 8, y + 8, fill="#59d68c", outline="white", width=2)
             canvas.create_text(115, 123, fill="#e8edf2", font=("Helvetica", 10),
                                text="x {:.1f}  y {:.1f} px".format(sample["_x"], sample["_y"]))
+            table_x = StreamStats._number(sample.get("table_x"))
+            table_y = StreamStats._number(sample.get("table_y"))
+            if sample.get("table_calibrated") and table_x is not None and table_y is not None:
+                canvas.create_text(115, 140, fill="#e8edf2", font=("Helvetica", 10),
+                                   text="table {:.2f}, {:.2f} {}".format(
+                                       table_x, table_y, sample.get("table_units") or ""))
         phone_source = StreamStats._number((sample or {}).get("source_fps"))
         fps = "source {}/s".format("-" if phone_source is None or age is None or age > 0.25 else "{:.1f}".format(phone_source))
         canvas.create_text(115, 157, fill="#aab5c0", font=("Helvetica", 9),

@@ -11,6 +11,7 @@ import android.opengl.GLES20
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
+import android.util.Log
 import android.view.Surface
 import org.json.JSONObject
 import java.nio.ByteBuffer
@@ -20,6 +21,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
+
+// Field diagnostics for preview sizing: adb logcat -s PreviewDiag
+private const val DIAG_TAG = "PreviewDiag"
 
 /** Experimental single-camera-output path: camera -> external GL texture -> yellow mask.
  * GPU thresholds a <=640px image; C++ labels components (Kotlin fallback available).
@@ -45,7 +49,7 @@ class FastPuckPipeline(
         val previewX: Double?, val previewY: Double?, val radiusX: Double, val radiusY: Double,
         val sourceFps: Double, val analysisFps: Double, val detectedFps: Double,
         val processingMs: Double, val frameAgeMs: Double?, val previewEnabled: Boolean,
-        val previewRendered: Boolean
+        val previewRendered: Boolean, val tableX: Double?, val tableY: Double?
     )
 
     private val thread = HandlerThread("puck-gpu").apply { start() }
@@ -74,6 +78,11 @@ class FastPuckPipeline(
     private var nativeDetector: NativePuckDetector? = null
     @Volatile var detectorBackend = "initializing"
         private set
+    @Volatile var calibration: TableCalibration? = null
+    @Volatile private var capture: Pair<PointAverager, (PointAverager.Result) -> Unit>? = null
+    fun capturePoint(onResult: (PointAverager.Result) -> Unit) {
+        capture = PointAverager() to onResult
+    }
     private val vertices: FloatBuffer = ByteBuffer.allocateDirect(16 * 4).order(ByteOrder.nativeOrder())
         .asFloatBuffer().apply {
             put(floatArrayOf(-1f,-1f, 0f,0f, 1f,-1f, 1f,0f, -1f,1f, 0f,1f, 1f,1f, 1f,1f)); position(0)
@@ -103,9 +112,9 @@ class FastPuckPipeline(
     private var previousPreviewMs: Double? = null
     private var previousPublishMs: Double? = null
     private var lastPreviewState = true
+    private var lastDiagLogMs = 0L
+    private val surfaceSize = IntArray(2)
     @Volatile private var previewEnabled = true
-    @Volatile private var windowWidth = 1
-    @Volatile private var windowHeight = 1
     val isRunning: Boolean get() = !stopped.get()
     fun setPreviewEnabled(enabled: Boolean) { previewEnabled = enabled }
     fun setTrackingEnabled(enabled: Boolean) {
@@ -115,11 +124,6 @@ class FastPuckPipeline(
                 if (enabled) output.start() else output.stop()
             }
         }
-    }
-
-    fun resize(width: Int, height: Int) {
-        windowWidth = maxOf(1, width); windowHeight = maxOf(1, height)
-        handler.post { if (!stopped.get() && window != EGL14.EGL_NO_SURFACE) outputTexture.setDefaultBufferSize(windowWidth, windowHeight) }
     }
 
     fun start() { handler.post {
@@ -153,6 +157,7 @@ class FastPuckPipeline(
     fun awaitReleased(timeoutMs: Long = 1500): Boolean = released.await(timeoutMs, TimeUnit.MILLISECONDS)
 
     private fun fail(message: String) {
+        Log.d(DIAG_TAG,"fail: $message")
         if (!stopped.getAndSet(true)) {
             output.stop()
             onError(message)
@@ -178,10 +183,12 @@ class FastPuckPipeline(
         pbuffer = EGL14.eglCreatePbufferSurface(display,config,intArrayOf(EGL14.EGL_WIDTH,1,EGL14.EGL_HEIGHT,1,EGL14.EGL_NONE),0)
         check(pbuffer != EGL14.EGL_NO_SURFACE) { "No EGL pbuffer" }
         makeCurrent(pbuffer)
-        outputTexture.setDefaultBufferSize(windowWidth, windowHeight)
         windowSurface = Surface(outputTexture)
         window = EGL14.eglCreateWindowSurface(display,config,windowSurface,intArrayOf(EGL14.EGL_NONE),0)
         check(window != EGL14.EGL_NO_SURFACE) { "No preview EGL surface" }
+        EGL14.eglQuerySurface(display,window,EGL14.EGL_WIDTH,surfaceSize,0)
+        EGL14.eglQuerySurface(display,window,EGL14.EGL_HEIGHT,surfaceSize,1)
+        Log.d(DIAG_TAG,"initialize eglSurface=${surfaceSize[0]}x${surfaceSize[1]}")
         makeCurrent(window)
         EGL14.eglSwapInterval(display, 0) // applies to the window, not the pbuffer
         makeCurrent(pbuffer)
@@ -268,15 +275,19 @@ class FastPuckPipeline(
             val sensorPoint = if (u != null && v != null) PreviewCoordinates.toSensor(u,v,rotation) else null
             val age = if (timestampRealtime && completed >= captureNs && completed-captureNs < 5_000_000_000L)
                 (completed-captureNs)/1e6 else null
-            val sample = Sample(sensorPoint?.first?.times(sensorWidth)?.minus(0.5),
-                sensorPoint?.second?.times(sensorHeight)?.minus(0.5), sensorPoint?.first,sensorPoint?.second,
+            val cal = calibration
+            val x = sensorPoint?.first?.times(sensorWidth)?.minus(0.5)
+            val y = sensorPoint?.second?.times(sensorHeight)?.minus(0.5)
+            val table = if (x != null && y != null) cal?.toTable(x,y) else null
+            val sample = Sample(x,y,sensorPoint?.first,sensorPoint?.second,
                 u,v,(hit?.radius ?: 0.0)/maskWidth,(hit?.radius ?: 0.0)/maskHeight,
-                sourceRate.rate(completed),analysisRate.rate(completed),detectedRate.rate(completed),processingMs,age,showPreview,renderPreview)
+                sourceRate.rate(completed),analysisRate.rate(completed),detectedRate.rate(completed),processingMs,age,showPreview,renderPreview,
+                table?.first,table?.second)
             if (streaming) {
                 val transport = output.snapshot()
                 val json = JSONObject().apply {
                     put("type","puck"); put("version",1); put("tracker","gpu_mask_experimental"); put("pipeline_revision",3)
-                    put("stream_revision",5)
+                    put("stream_revision",6)
                     put("preview_target_fps",60)
                     put("detector_backend",detectorBackend)
                     if (native == null) put("native_load_error",NativePuckDetector.unavailableReason ?: JSONObject.NULL)
@@ -287,6 +298,11 @@ class FastPuckPipeline(
                     put("image_width",sensorWidth); put("image_height",sensorHeight); put("rotation_degrees",rotation)
                     put("x",sample.x ?: JSONObject.NULL); put("y",sample.y ?: JSONObject.NULL)
                     put("x_normalized",sample.xNormalized ?: JSONObject.NULL); put("y_normalized",sample.yNormalized ?: JSONObject.NULL)
+                    put("table_calibrated",cal != null)
+                    put("table_x",sample.tableX ?: JSONObject.NULL); put("table_y",sample.tableY ?: JSONObject.NULL)
+                    put("table_units",TableGeometry.UNITS)
+                    put("table_calibration_id",cal?.id ?: JSONObject.NULL)
+                    put("table_calibration_rms",cal?.rmsError ?: JSONObject.NULL)
                     put("analysis_width",maskWidth); put("analysis_height",maskHeight)
                     put("requested_fps",requestedFps); put("capture_fps",cameraFps())
                     put("source_fps",sample.sourceFps); put("analysis_fps",sample.analysisFps); put("detected_fps",sample.detectedFps)
@@ -311,6 +327,14 @@ class FastPuckPipeline(
                 }
                 val published = SystemClock.elapsedRealtimeNanos()
                 previousPublishMs = (published-completed)/1e6
+                val active = capture
+                if (active != null) {
+                    val result = active.first.add(captureNs,sample.x,sample.y)
+                    if (result != null) {
+                        if (capture === active) capture = null
+                        active.second(result)
+                    }
+                }
             } else previousPublishMs = 0.0
             val previewStarted = SystemClock.elapsedRealtimeNanos()
             val clearPreview = !showPreview && lastPreviewState
@@ -320,12 +344,21 @@ class FastPuckPipeline(
                 if (clearPreview) {
                     GLES20.glClearColor(0f,0f,0f,1f)
                     GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-                } else draw(windowWidth,windowHeight,false)
+                } else {
+                    EGL14.eglQuerySurface(display,window,EGL14.EGL_WIDTH,surfaceSize,0)
+                    EGL14.eglQuerySurface(display,window,EGL14.EGL_HEIGHT,surfaceSize,1)
+                    draw(maxOf(1,surfaceSize[0]),maxOf(1,surfaceSize[1]),false)
+                }
                 check(EGL14.eglSwapBuffers(display,window)) { "Preview swap failed" }
                 // Swap can still block on some devices: source_fps will expose that cost.
             }
             lastPreviewState = showPreview
             previousPreviewMs = (SystemClock.elapsedRealtimeNanos()-previewStarted)/1e6
+            val nowMs = SystemClock.elapsedRealtime()
+            if (renderPreview && nowMs-lastDiagLogMs >= 1000) {
+                lastDiagLogMs = nowMs
+                Log.d(DIAG_TAG,"frame=$frameId egl=${surfaceSize[0]}x${surfaceSize[1]} matrix=${matrix.joinToString(",")} sensor=${sensorWidth}x$sensorHeight rotation=$rotation displayRotation=$displayRotation")
+            }
             // Match the ring to rendered images; publish coordinates before preview work.
             if (renderPreview && streaming) onSample(sample)
             val finished = SystemClock.elapsedRealtimeNanos()
