@@ -16,7 +16,7 @@ exists in this repository from what is only planned.
 | Camera latency test (OpenCV) | Script exists. Results are not recorded in this repo. |
 | Simulation (Pygame) | Physics, scripted opponent and reward shaping exist. |
 | PPO training | Actor and critic exist. The trainer collects a short rollout only. GAE, the PPO update and the training loop are not written. |
-| Breakout PCB (ESP32 DevKitC V4) | Designed and passes Prometheus checks and KiCad DRC. **Not ordered, assembled or tested.** |
+| Breakout PCB (Freenove ESP32 WROOM Board) | Designed and passes Prometheus checks and KiCad DRC. **Not ordered, assembled or tested.** |
 | Motor drivers, power supply | Candidates only. Nothing is decided (see `docs/hardware.md`). |
 | ESP32 firmware | Not started. |
 | ROS 2 integration | Not started. |

@@ -6,7 +6,7 @@ and duties unless stated.
 
 ## In hand or assumed
 
-- ESP32 as the controller. The PCB takes an ESP32-DevKitC V4 on two 1x19 sockets.
+- ESP32 as the controller. The PCB takes a Freenove ESP32 WROOM Board on two 1x20 sockets.
   The earlier plan used a Teensy 4.1.
 - Two Hall encoders on the 775 motors. Output type, supply voltage and pulses per
   revolution are **not confirmed**. Check them before setting JP1.
@@ -62,8 +62,8 @@ proper cord, earth connection and enclosure, and add a fuse.
 | Qty | Part |
 |---|---|
 | 1 | The PCB (upload `src/test_pcb/out/gerbers.zip`, do not unzip) |
-| 1 | ESP32-DevKitC V4 (38-pin) |
-| 2 | 1x19 female pin socket, 2.54 mm |
+| 1 | Freenove ESP32 WROOM Board (2 x 20 pins) |
+| 2 | 1x20 female pin socket, 2.54 mm |
 | 1 | 1x6 male pin header, 2.54 mm (J12) |
 | 1 | 1x3 male pin header, 2.54 mm (JP1) and 1 jumper shunt |
 | 1 | 1x1 female pin socket (J13, optional 5 V tap) |

@@ -1,14 +1,19 @@
 # Breakout PCB
 
 `src/test_pcb/board.py` defines a 86 x 64 mm, 2-layer, through-hole board for
-JLCPCB. It is a **signal-only** breakout: a Freenove ESP32-WROVER CAM board (camera unused,
-ribbon unplugged; laid out like a DevKitC V4) plugs into two
-sockets, and the laptop's USB powers it. There is no 24 V on this board. The 24 V
+JLCPCB. It is a **signal-only** breakout: a Freenove ESP32 WROOM Board (2 x 20 pins)
+plugs into two sockets, and the laptop's USB powers it. There is no 24 V on this board. The 24 V
 supply goes straight to the motor drivers.
 
 **Status:** Prometheus reports clean, KiCad DRC finds 0 unconnected items, and
 `tools/verify_nets.py` confirms all 36 nets match `board.py`. The board has **not
 been ordered, assembled or tested.**
+
+**Checked against the real board (2026-11-22):** 40 pins, 20 per row, rows
+**25.40 mm** apart (measured with calipers), pin 1 at the antenna end. The pin
+order in `board.py` matches Freenove's pinout diagram. Only three socket pins
+carry power (J1 pin 1 = 3V3, pin 14 = GND, pin 19 = 5V); pins 16 to 18 and 20 are
+unconnected on the PCB, so their identity does not affect the circuit.
 
 ## Connectors
 
@@ -25,11 +30,11 @@ All JST XH connectors are vertical through-hole headers (B2B, B3B, B4B-XH-A).
 | J9 | LIM3 | XH 2-pin | 1 signal, 2 GND | IO19 |
 | J10 | LIM4 | XH 2-pin | 1 signal, 2 GND | IO18 |
 | J11 | ESTOP | XH 2-pin | 1 signal, 2 GND | IO4 |
-| J12 | SPARE | 1x6 header | GND, 3V3, IO21, IO32, IO14, GND | as listed |
+| J12 | SPARE | 1x6 header | GND, 3V3, IO21, IO32, IO14, IO16 | as listed |
 | J13 | DRV_5V | 1x1 female socket | 5 V (USB) | none |
 | JP1 | ENC_VCC | 1x3 header | 1 = 3V3, 2 = encoder VCC, 3 = 5V | none |
 | D1 | status LED | 3 mm LED | via 1 kOhm | IO22 |
-| J1, J2 | ESP32 | 2 x 1x19 sockets | Freenove ESP32-WROVER CAM | n/a |
+| J1, J2 | ESP32 | 2 x 1x20 sockets | Freenove ESP32 WROOM Board | n/a |
 
 ## Circuits
 
@@ -53,11 +58,10 @@ All JST XH connectors are vertical through-hole headers (B2B, B3B, B4B-XH-A).
 
 ## Pin choices
 
-GPIO 0, 2, 5, 12 and 15 (strapping) and 6 to 11 (flash) are unused. IO16 and IO17
-are PSRAM pins and are not broken out on the Freenove board (those two right-row
-positions are GND), so the spare header's sixth pin is a second GND. The camera uses
-most of the GPIOs this board uses, which is fine only because the camera is unused and
-its ribbon is unplugged. IO14, IO15 and IO2 also go to the microSD slot: keep it empty.
+GPIO 0, 2, 5, 12 and 15 (strapping) and 6 to 11 (flash) are unused. IO16 and IO17 are
+on the board (right row, positions 12 and 11). IO16 goes to the spare header's sixth pin;
+IO17 is unused. The WROOM board has a camera connector, which is unused. IO14, IO15
+and IO2 also go to the microSD slot: keep it empty.
 IO14 toggles at boot.
 
 ## Build and order
@@ -74,16 +78,21 @@ BOM and CPL files are for JLCPCB assembly and are not needed for hand soldering.
 
 ## Open items before ordering
 
-1. **The Freenove pin order and 25.4 mm row spacing are read from a product photo.**
-   Measure the real board (row spacing, 19 pins per row) and compare the silkscreen
-   before ordering.
-2. **Encoder supply voltage and output type** (decides JP1 and whether the inputs
+1. **Encoder supply voltage and output type** (decides JP1 and whether the inputs
    need protection).
-3. **Motor driver choice** (see `hardware.md`). Check logic level, input pins and
+2. **Motor driver choice** (see `hardware.md`). Check logic level, input pins and
    whether its 5V pin is an input or an output.
-4. J5 and J6 each carry a GND wire, but most drivers have a single GND pin. Splice
+3. J5 and J6 each carry a GND wire, but most drivers have a single GND pin. Splice
    the two ground wires together.
-5. Silkscreen labels for J5 and J9 did not fit and are left off the board.
+4. **Which GPIO drives the on-board RGB LED is unresolved.** `pcb-schematic-guide.md`
+   says IO16; an FNK0090 owner reports the plain LED is on GPIO2 and the WS2812 on
+   GPIO4, which is this board's ESTOP input. The e-stop would still read correctly
+   (the LED input is high impedance and the 10 kOhm pull-up wins), but the RGB LED
+   would glitch and could not be used for status. Check Freenove's diagram for the
+   "Onboard LED Pin" before writing firmware; if it is GPIO4, either accept a dead
+   RGB LED or move ESTOP to IO5 (J2 pin 10, free and not a strapping pin).
+5. The CD_LIM2 reference label did not fit on the silkscreen; take its position from
+   `out/cpl.csv`.
 
 ## Lesson from this board
 

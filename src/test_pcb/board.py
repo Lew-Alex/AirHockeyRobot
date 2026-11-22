@@ -1,12 +1,12 @@
 """Air-hockey robot: ESP32 signal breakout (signal only; 24 V stays off-board).
-Target board: Freenove ESP32-WROVER CAM (2 x 19 pins, laid out like a DevKitC V4). The camera
-is NOT used and its ribbon stays unplugged, so its GPIOs are free.
+Target board: Freenove ESP32 WROOM Board (2 x 20 pins, USB-C at the bottom end). Pin order is
+taken from Freenove's published pinout diagram (read from the image, not a datasheet table).
 
-ASSUMED (read from a product photo, not a datasheet; measure your board before ordering):
-  - 19-pin rows, pin 1 = antenna end, 25.4 mm (1000 mil) row spacing (estimated from the photo).
-  - Left row: 3V3 EN VP VN 34 35 32 33 25 26 27 14 12 GND 13 3V3 3V3 5V 5V.
-    Right row: GND 23 22 TX RX 21 GND 19 18 5 GND GND 4 0 2 15 GND GND GND.
-    Positions 11-12 on the right are GND (IO17/IO16 on a DevKitC), so IO16 is not available.
+ASSUMED (measure your board before ordering):
+  - 20-pin rows, pin 1 = antenna end, 25.4 mm (1000 mil) row spacing (estimated, NOT from the diagram).
+  - Left row: 3V3 EN VP VN 34 35 32 33 25 26 27 14 12 GND 13 3V3 3V3 3V3 5V 5V.
+    Right row: GND 23 22 TX RX 21 GND 19 18 5 17 16 4 0 2 15 GND GND GND GND.
+    IO16 and IO17 are on the right row (positions 12 and 11); this design does not use them.
   - Pin choices avoid strapping (0,2,5,12,15) and flash (6-11) GPIOs.
   - IO14/IO15/IO2 also go to the board's microSD slot; leave the slot empty (or accept IO14 loading).
   - JP1 needs a 2.54 mm jumper shunt (not in the BOM): 1-2 = 3V3, 2-3 = 5V encoder supply.
@@ -26,17 +26,17 @@ OUT = [(0, 0), (W, 0), (W, H), (0, H)]
 
 R = "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal"
 C ="Capacitor_THT:C_Disc_D3.0mm_W2.0mm_P2.50mm"
-SOCK = "Connector_PinSocket_2.54mm:PinSocket_1x19_P2.54mm_Vertical"
+SOCK = "Connector_PinSocket_2.54mm:PinSocket_1x20_P2.54mm_Vertical"
 XH = "Connector_JST:JST_XH_B{n}B-XH-A_1x0{n}_P2.50mm_Vertical"
 HDR = "Connector_PinHeader_2.54mm:PinHeader_1x0{n}_P2.54mm_Vertical"
 
-# Freenove ESP32-WROVER CAM, pin 1 = antenna end. name -> socket pin number.
-# J1 (left): 3V3 EN IO36 IO39 IO34 IO35 IO32 IO33 IO25 IO26 IO27 IO14 IO12 GND IO13 3V3 3V3 5V 5V
-# J2 (right): GND IO23 IO22 TX RX IO21 GND IO19 IO18 IO5 GND GND IO4 IO0 IO2 IO15 GND GND GND
+# Freenove ESP32 WROOM Board, pin 1 = antenna end. name -> socket pin number.
+# J1 (left): 3V3 EN IO36 IO39 IO34 IO35 IO32 IO33 IO25 IO26 IO27 IO14 IO12 GND IO13 3V3 3V3 3V3 5V 5V
+# J2 (right): GND IO23 IO22 TX RX IO21 GND IO19 IO18 IO5 IO17 IO16 IO4 IO0 IO2 IO15 GND GND GND GND
 L = dict(V3="1", IO36="3", IO39="4", IO34="5", IO35="6", IO32="7", IO33="8", IO25="9",
          IO26="10", IO27="11", IO14="12", GND="14", IO13="15", V5="19")
 Rt = dict(GND1="1", IO23="2", IO22="3", IO21="6", GND2="7", IO19="8", IO18="9",
-          IO4="13")
+          IO17="11", IO16="12", IO4="13")
 
 # Shared nets: created once, after every section has added its pins.
 SHARED = {
@@ -70,8 +70,8 @@ def build():
     # --- left edge: motor drivers (PWM, DIR, GND) and encoders (VCC, GND, A, B)
     b.place("J3", XH.format(n=4), (5.0, 58.5), 270, "ENC1")
     b.place("J4", XH.format(n=4), (5.0, 44.5), 270, "ENC2")
-    b.place("J5", XH.format(n=3), (5.0, 30.5), 270, "MOTOR1")
-    b.place("J6", XH.format(n=3), (5.0, 19.5), 270, "MOTOR2")
+    b.place("J5", XH.format(n=3), (5.0, 30.5), 270, "MOTOR1", label=(8.72, 28.52, 0.0, 0.8))
+    b.place("J6", XH.format(n=3), (5.0, 19.5), 270, "MOTOR2", label=(8.5, 17.6, 0.0, 0.8))
     # encoder supply select: 1-2 = 3V3, 2-3 = 5V
     b.place("JP1", HDR.format(n=3), (19.0, 11.0), 90, "ENC_VCC", lcsc="C49257")
 
@@ -89,11 +89,13 @@ def build():
         b.hole((x, y), d=3.2)
 
     # --- motor outputs: GPIO -> 220R -> connector, 10k pull-down at the connector
+    # reference labels the placer found no room for, put where there is room (checked in KiCad)
+    hand_labels = {"RS_PWM2": (37.58, 17.69, 90.0, 0.8), "RS_PWM1": (40.7, 34.69, 0.0, 0.8)}
     motors = [("1", "IO25", "IO26", "J5"), ("2", "IO27", "IO33", "J6")]
     for m, pwm, dr, con in motors:
         for sig, gpio, pin in (("PWM", pwm, "1"), ("DIR", dr, "2")):
             rs, rp = f"RS_{sig}{m}", f"RP_{sig}{m}"
-            b.place(rs, R, None, 0, "220")
+            b.place(rs, R, None, 0, "220", label=hand_labels.get(rs))
             b.place(rp, R, None, 0, "10k")
             net(f"{sig}{m}_MCU", [(rs, "1"), sockpin(gpio)])
             net(f"{sig}{m}", [(rs, "2"), (rp, "1"), (con, pin)])
@@ -136,17 +138,19 @@ def build():
         join("GND", (con, "2"), (cd, "2"))
 
     # --- status LED: GPIO22 -> 1k -> LED anode (pad 2); cathode (pad 1) -> GND
-    b.place("D1", "LED_THT:LED_D3.0mm", None, 0, "GREEN")
+    # D1 and the 3V3 / GND test points sit at the bottom left, clear of the ESP32 board (it covers
+    # x 29.3 to 57.7 and y 5.8 to 59 on this board), so the LED can be seen and the points probed
+    b.place("D1", "LED_THT:LED_D3.0mm", (24.0, 4.5), 0, "GREEN")
     b.place("RL1", R, None, 0, "1k")
     net("LED_A", [sockpin("IO22"), ("RL1", "1")])
     net("LED_M", [("RL1", "2"), ("D1", "2")])
     join("GND", ("D1", "1"))
 
-    # --- spare header: GND 3V3 IO21 IO32 IO14 GND (IO14 toggles at boot; pin 6 is a second GND
-    # because IO16 is not broken out on the Freenove board)
-    join("GND", ("J12", "1"), ("J12", "6"))
+    # --- spare header: GND 3V3 IO21 IO32 IO14 IO16 (IO14 toggles at boot; IO16 also drives the
+    # Freenove board's on-board WS2812 LED)
+    join("GND", ("J12", "1"))
     join("V3", ("J12", "2"))
-    for pin, gpio in (("3", "IO21"), ("4", "IO32"), ("5", "IO14")):
+    for pin, gpio in (("3", "IO21"), ("4", "IO32"), ("5", "IO14"), ("6", "IO16")):
         net(f"SPARE_{gpio}", [("J12", pin), sockpin(gpio)])
 
     # --- sockets: power and ground
@@ -155,8 +159,9 @@ def build():
     join("GND", ("J1", L["GND"]), ("J2", Rt["GND1"]), ("J2", Rt["GND2"]))
 
     # --- test points
+    tp_at = {"TP1": (17.5, 4.5), "TP3": (20.5, 4.5)}      # TP2 (5 V) is already clear of the ESP32 board
     for ref, name in (("TP1", "V3"), ("TP2", "V5"), ("TP3", "GND")):
-        b.place(ref, "TestPoint:TestPoint_THTPad_D2.0mm_Drill1.0mm", None, 0, name)
+        b.place(ref, "TestPoint:TestPoint_THTPad_D2.0mm_Drill1.0mm", tp_at.get(ref), 0, name)
         join(name, (ref, "1"))
 
     # --- shared nets, each created once with all of its pins
@@ -165,6 +170,14 @@ def build():
         if len(pins) < 2:
             raise ValueError(f"shared net {name} has fewer than 2 pins: {pins}")
         b.net(name, pins, **opts)
+
+    # Board text. The name goes on the back, where the ESP32 board does not cover it. The "1" marks
+    # pin 1 (antenna end) of each ESP32 socket, just outside the ESP32 board's edge.
+    b.silk_text = [
+        ("AIR HOCKEY BREAKOUT", (57.0, 3.0), 1.2, 0.0, "B"),
+        ("1", (28.0, 56.6), 1.0, 0.0),
+        ("1", (59.0, 56.6), 1.0, 0.0),
+    ]
 
     b.pour("GND", "B", OUT)
     b.pour("GND", "F", OUT)

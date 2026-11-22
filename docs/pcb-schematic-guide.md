@@ -56,7 +56,7 @@ as a pressed switch (fail-safe).
 |---|---|
 | `LED_A` | ESP32 GPIO22 to the status LED's resistor. |
 | `LED_M` | The link between the LED's resistor and the LED itself. |
-| `SPARE_IO21`, `SPARE_IO32`, `SPARE_IO14` | Three free ESP32 pins brought out to the SPARE header for later. IO14 also goes to the microSD slot and may toggle at boot. |
+| `SPARE_IO21`, `SPARE_IO32`, `SPARE_IO14`, `SPARE_IO16` | Four free ESP32 pins brought out to the SPARE header for later. IO14 also goes to the microSD slot and may toggle at boot. IO16 also drives the ESP32 board's on-board RGB LED. |
 
 ## Parts, in one line each
 
@@ -67,7 +67,7 @@ as a pressed switch (fail-safe).
 | J5, J6 | Motor 1 and 2 control connectors (PWM, DIR, ground) |
 | J7 to J10 | Limit switches 1 to 4 |
 | J11 | Emergency-stop sense input |
-| J12 | Spare header (ground, 3.3 V, three GPIOs) |
+| J12 | Spare header (ground, 3.3 V, four GPIOs) |
 | J13 | Optional 5 V tap for a driver's logic supply. Leave it unwired unless the driver's 5 V pin is confirmed to be an input |
 | JP1 | Encoder voltage jumper |
 | D1 | Green status LED |
