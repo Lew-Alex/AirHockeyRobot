@@ -1090,7 +1090,14 @@ def main():
     parser.add_argument("--keyboard", action="store_true", help="Use WASD instead of the mouse for the mallet you control")
     parser.add_argument("--mode", choices=MODES, default="full", help="full game, or the defense / offense training scenario")
     parser.add_argument("--opponent", choices=OPPONENT_STYLES, default="passive", help="How the red opponent plays (defense rounds always use a still one)")
+    parser.add_argument("--puck_max_speed", type=float, default=None, help="Puck speed limit in px/s, must match what the policy was trained with (default 500)")
+    parser.add_argument("--puck_drag", type=float, default=None, help="Puck slowdown in px/s^2, must match training (default 32)")
     args = parser.parse_args()
+    if args.puck_drag is not None:
+        globals()["PUCK_DRAG"] = args.puck_drag
+    if args.puck_max_speed is not None:
+        globals()["PUCK_MAX_SPEED"] = args.puck_max_speed
+        globals()["PUCK_SPEED_SCALE"] = args.puck_max_speed
     if args.test_rewards:
         return reward_test(args.keyboard, args.mode, args.opponent)
 
