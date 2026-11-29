@@ -133,6 +133,14 @@
                         android:textColor="?attr/colorOnSurfaceVariant" />
 
                     <com.google.android.material.button.MaterialButton
+                        android:id="@+id/tableSizeButton"
+                        style="@style/Widget.Material3Expressive.Button.TextButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:text="Table size" />
+
+                    <com.google.android.material.button.MaterialButton
                         android:id="@+id/calibrateButton"
                         style="@style/Widget.Material3Expressive.Button"
                         android:layout_width="wrap_content"

@@ -32,3 +32,6 @@ relevant file in `docs/`. Project skills are in `.claude/skills/`.
 - Prometheus needs `PROMETHEUS_JAVA` pointing at a Java 21 runtime for FreeRouting
   2.0.1 (see the `pcb-build` skill).
 - Xcode may not be installed. Without it the iOS app cannot be compiled here.
+- On the Windows machine there is no Android SDK, so the APK cannot be built there.
+  `kotlinc` is in `%LOCALAPPDATA%\kotlinc\bin` (not on PATH) and runs the pure-Kotlin
+  calibration tests listed under Validation in `src/AndroidApp/README.md`.

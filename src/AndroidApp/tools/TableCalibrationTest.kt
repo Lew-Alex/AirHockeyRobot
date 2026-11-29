@@ -6,22 +6,23 @@ import kotlin.math.abs
 object TableCalibrationTest {
     @JvmStatic
     fun main(args: Array<String>) {
-        // A plausible table->sensor homography with non-trivial perspective terms.
+        // A plausible table->sensor homography with non-trivial perspective terms. Like a real
+        // camera looking down, it flips winding: image y points down, table y points away.
         val m = doubleArrayOf(400.0, 50.0, 320.0,
-                              30.0, 380.0, 200.0,
-                              0.02, 0.01, 1.0)
+                              30.0, -380.0, 600.0,
+                              0.02, -0.01, 1.0)
         fun forward(x: Double, y: Double): Pair<Double, Double> {
             val w = m[6] * x + m[7] * y + m[8]
             return ((m[0] * x + m[1] * y + m[2]) / w) to ((m[3] * x + m[4] * y + m[5]) / w)
         }
         val quad = TableGeometry.REFERENCE_POINTS.map { forward(it.first, it.second) }
 
-        // Identity: unit square onto itself.
-        val identity = TableCalibration.solve(TableGeometry.REFERENCE_POINTS,
-            TableGeometry.REFERENCE_POINTS, 1L)
+        // Top-down view of the unit square: only the y axis flips.
+        val flipped = TableGeometry.REFERENCE_POINTS.map { it.first to 1.0 - it.second }
+        val identity = TableCalibration.solve(flipped, TableGeometry.REFERENCE_POINTS, 1L)
         check(identity.rmsError == null) { "4-point solve must not report an rms error" }
         for (p in TableGeometry.REFERENCE_POINTS + listOf(0.5 to 0.5, 0.25 to 0.75))
-            checkClose(p, identity.toTable(p.first, p.second), "identity $p")
+            checkClose(p, identity.toTable(p.first, 1.0 - p.second), "flipped $p")
 
         // A perspective-mapped quad is recovered exactly, including non-fit points.
         val calibration = TableCalibration.solve(quad, TableGeometry.REFERENCE_POINTS, 2L)
@@ -65,6 +66,14 @@ object TableCalibrationTest {
             TableCalibration.solve(listOf(quad[0], quad[3], quad[2], quad[1]),
                 TableGeometry.REFERENCE_POINTS, 8L)
         }
+
+        // Output units: circle units until the spacing is measured, then mm.
+        check(TableGeometry.toOutput(0.5, 0.25, null) == (0.5 to 0.25))
+        check(TableGeometry.units(null) == "circle_units")
+        val spacing = TableGeometry.Spacing(400.0, 800.0)
+        check(TableGeometry.toOutput(0.5, 0.25, spacing) == (200.0 to 200.0))
+        check(TableGeometry.units(spacing) == "mm")
+        checkFails("positive") { TableGeometry.Spacing(0.0, 800.0) }
 
         // PointAverager: steady puck returns the mean once window and samples are met.
         val steady = PointAverager()

@@ -13,22 +13,36 @@ toggle buttons, a camera-mode dropdown and a status line plus Calibrate button:
 - **USB tracking** (toggle) starts/stops C++ tracking and the TCP coordinate output.
 - **Preview** (toggle) shows/hides the camera image. With preview off, USB tracking continues.
 - **Calibrate** starts table calibration; it turns tracking and preview on if needed.
+- **Table size** enters the measured face-off circle spacing so positions are reported in mm.
 - **Camera mode** dropdown chooses a resolution and requested frame rate reported by the phone.
-- The status line reads `Table calibrated · long-press to clear` or
+- The status line reads `Table calibrated (mm) · long-press to clear` (or `circle units`) or
   `Table not calibrated`.
 
-Calibration asks for the puck on each of the four face-off circles in order
-(robot-end left, robot-end right, human-end right, human-end left) and averages
-detections for about half a second per press of **Capture**. The bottom panel swaps
-to a stepper showing the current step, a progress bar, instructions and any failure
-message; **Back** and **Cancel** edit or abandon the flow. Once solved, a cyan table
-grid with ROBOT/HUMAN labels is drawn on the preview and the stream gains
-`table_x`/`table_y` in circle units (the four circle centres are the unit square).
-A `table x.xx, y.yy` readout pill appears at the bottom-left of the preview while a
-calibrated puck is detected. A calibration is saved per camera mode;
+Calibration finds the four face-off circles in one camera frame automatically
+(`FaceoffCircleDetector`). It needs the robot end at the **bottom of the preview**
+(camera behind the robot) and all four circles visible and clear of pucks, mallets and
+hands. The frame is read back once at up to 1280 px on the GL thread; detection runs on
+a separate thread, so the tracking rate is unaffected apart from that one frame. The
+panel then shows dots 1–4 on the circles and the cyan grid: **Confirm** saves it,
+**Retry** searches again. If the circles cannot be found, **Use puck** switches to the
+original fallback: the puck is placed on each circle in order (robot-end left,
+robot-end right, human-end right, human-end left) and detections are averaged for about
+half a second per press of **Capture**; **Back** and **Cancel** edit or abandon the flow.
+
+Once solved, a cyan table grid with ROBOT/HUMAN labels is drawn on the preview and the
+stream gains `table_x`/`table_y`. Without a table size these are in circle units (the
+four circle centres are the unit square). After **Table size** is saved they are in mm,
+with the origin at the robot-end left circle, x across towards the robot-end right
+circle and y along towards the human end. The size only rescales the output, so it
+applies to existing calibrations without recalibrating; **Use circle units** removes it.
+A `table x.xx, y.yy` (or `table x, y mm`) readout pill appears at the bottom-left of
+the preview while a calibrated puck is detected. A calibration is saved per camera mode;
 **long-press Calibrate** (then labelled **Recalibrate**) deletes the one for the
 current mode. Calibrations are valid only for the camera mode and tripod position
 they were made in.
+
+Calibrations saved before the winding-check fix (the check was inverted, so a correct
+circle order was rejected as mirrored) will not load; recalibrate once.
 
 The green ring marks detections on displayed frames. There is no header, preview stats
 panel, miniature position box, recording button, shutter slider or Python toggle.
@@ -145,7 +159,7 @@ A disconnected receiver does not stop the camera. No old coordinates are replaye
 | `socket_*_messages` | Per-client aggregate offered/written/replaced counters. Test with one reader for simple interpretation. |
 | `table_calibrated` | True when a table calibration is active. |
 | `table_x`, `table_y` | Puck position on the table in `table_units`, or JSON null. |
-| `table_units` | `circle_units` (the four face-off circle centres are the unit square). |
+| `table_units` | `circle_units` (the four face-off circle centres are the unit square), or `mm` once a table size is saved. |
 | `table_calibration_id` | Epoch-ms id of the active calibration, or JSON null. |
 | `table_calibration_rms` | Fit error in table units, or JSON null for a 4-point solve. |
 | `pipeline_revision`, `stream_revision` | 3 and 6 for this minimal native app. |
@@ -162,7 +176,7 @@ and laptop clocks; inspect the report's round-trip and offset-uncertainty values
 A reported 180 ms has not been attributed to a specific stage without a device report.
 
 `x`/`y` are image coordinates; `table_x`/`table_y` are the calibrated table
-coordinates in circle units, valid only for the camera mode and tripod position the
+coordinates in `table_units`, valid only for the camera mode and tripod position the
 calibration was made in. Rolling-shutter correction remains separate work.
 
 ## Validation
@@ -187,9 +201,16 @@ cadence (including a 60 Hz preview target), rate windows and socket output.
 Table calibration and the capture-point averager:
 
 ```sh
-kotlinc shared/src/main/java/com/example/fastcam/{TableGeometry,TableCalibration,PointAverager}.kt tools/TableCalibrationTest.kt -include-runtime -d app/build/calibration-tests.jar
+kotlinc shared/src/main/java/com/example/fastcam/{TableGeometry,TableCalibration,PointAverager,FaceoffCircleDetector}.kt tools/TableCalibrationTest.kt tools/FaceoffCircleDetectorTest.kt -include-runtime -d app/build/calibration-tests.jar
 java -cp app/build/calibration-tests.jar com.example.fastcam.TableCalibrationTest
+java -cp app/build/calibration-tests.jar com.example.fastcam.FaceoffCircleDetectorTest tools/testdata/table_frame_1.jpg tools/testdata/table_frame_2.jpg
 ```
+
+The circle test draws a synthetic table, then checks the given frames (upright, robot
+end at the bottom). `tools/testdata` holds two frames from a handheld 720×1280 recording
+of the real table. Add `--debug DIR` to write overlays of the rings it found; other
+frames can be extracted from a recording with
+`ffmpeg -i video.mp4 -vf "select='not(mod(n\,60))'" -vsync vfr frame%02d.png`.
 
 Required phone checks: camera permission grant/deny; both buttons individually and
 together; each camera mode; smooth preview and circle alignment at all corners;
@@ -197,8 +218,11 @@ preview off with USB still receiving; USB off with camera preview still working;
 both off closing the camera; rapid toggles; background/resume; mode changes while
 connected; receiver reconnect; and preview-on/off rate/latency comparisons at 60/120/240 fps.
 
-Calibration phone checks: readout shows about (0,0), (1,0), (1,1) and (0,1) ±0.01
-with the puck on each face-off circle; the centre line reads y≈0.5; the grid passes
+Calibration phone checks: automatic calibration finds the four circles from behind the
+robot and the grid passes through them; a puck, mallet or hand on a circle gives a
+"Found 3 of 4" message rather than a wrong calibration; readout shows about (0,0),
+(1,0), (1,1) and (0,1) ±0.01 with the puck on each face-off circle (with a table size:
+(0,0), (across,0), (across,along), (0,along) in mm); the centre line reads y≈0.5; the grid passes
 through the circle centres; moving the tripod and recalibrating gives the same
 readings; each failure message can be triggered (move the puck during capture, visit
 the circles in the wrong order, capture with no puck); stream rates at 120 and 240 fps

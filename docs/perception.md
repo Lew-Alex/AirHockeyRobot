@@ -67,10 +67,16 @@ policy should learn strategy.
 
 ## Table calibration
 
-Implemented in the Android tracker (`src/AndroidApp`): the user places the puck on
-each of the four face-off circles and the phone solves a homography from sensor
-pixels to table coordinates (circle units; the four circle centres are the unit
-square). Calibration is per camera mode and tripod position.
+Implemented in the Android tracker (`src/AndroidApp`): the phone finds the four
+printed face-off circles in one camera frame (dark thin rings on the light table; the
+robot end must be at the bottom of the preview) and solves a homography from sensor
+pixels to table coordinates. Placing the puck on each circle remains as a fallback.
+Coordinates are in circle units (the four circle centres are the unit square) until
+the measured circle spacing is entered in the app, then in mm from the robot-end left
+circle. Calibration is per camera mode and tripod position.
+
+Not yet handled: lens distortion, the puck-height parallax (circles are on the surface,
+the detector sees the puck's top) and re-calibrating automatically when the camera moves.
 
 ArUco markers at the table corners were considered but not pursued: placing the
 puck on known circles needs no printed markers, and a red puck is hard to separate

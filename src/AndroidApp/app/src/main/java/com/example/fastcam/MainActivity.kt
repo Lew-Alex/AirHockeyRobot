@@ -32,9 +32,11 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.coordinatorlayout.widget.CoordinatorLayout
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.button.MaterialButtonToggleGroup
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.textfield.MaterialAutoCompleteTextView
+import com.google.android.material.textfield.TextInputEditText
 import java.util.Locale
 import java.util.concurrent.Executor
 import kotlin.math.roundToInt
@@ -49,6 +51,9 @@ class MainActivity : AppCompatActivity() {
     data class Mode(val size: Size, val fps: Int, val fpsRange: Range<Int>, val highSpeed: Boolean) {
         val label: String get() = "${size.width} × ${size.height} · $fps fps" + if (highSpeed) " (high-speed)" else ""
     }
+    /** Automatic calibration from the printed circles; null while using the puck stepper. */
+    private enum class AutoState { IDLE, SEARCHING, FOUND }
+    private data class CircleFit(val points: List<Pair<Double,Double>>?, val calibration: TableCalibration?, val failure: String?)
 
     private lateinit var root: CoordinatorLayout
     private lateinit var preview: TextureView
@@ -86,6 +91,8 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var activeCalibration: TableCalibration? = null
     @Volatile private var lockedFocus: Float? = null
     @Volatile private var latestFocus: Float? = null
+    @Volatile private var tableSpacing: TableGeometry.Spacing? = null
+    private var autoState: AutoState? = null
     private var calibrationStep = 0
     private val capturedPoints = mutableListOf<Pair<Double,Double>>()
     private var captureToken = 0
@@ -125,6 +132,8 @@ class MainActivity : AppCompatActivity() {
         calibrationCapture = findViewById(R.id.calibrationCapture)
         calibrationStatus = findViewById(R.id.calibrationStatus)
         tableReadout = findViewById(R.id.tableReadout)
+        tableSpacing = loadTableSpacing()
+        findViewById<MaterialButton>(R.id.tableSizeButton).setOnClickListener { showTableSizeDialog() }
         manager = getSystemService(CameraManager::class.java)
         try {
             if (!pickCamera()) throw IllegalStateException("No back camera found")
@@ -193,13 +202,25 @@ class MainActivity : AppCompatActivity() {
         findViewById<MaterialButton>(R.id.calibrationCancel).setOnClickListener { cancelCalibration() }
         calibrationBack.setOnClickListener {
             captureToken++
-            if (capturedPoints.isNotEmpty()) capturedPoints.removeAt(capturedPoints.size-1)
-            if (calibrationStep > 0) calibrationStep--
-            refreshDots()
-            updateCalibrationText()
-            setCaptureBusy(false)
+            when (autoState) {
+                AutoState.FOUND -> findCircles()
+                AutoState.IDLE, AutoState.SEARCHING -> startPuckCalibration()
+                null -> {
+                    if (capturedPoints.isNotEmpty()) capturedPoints.removeAt(capturedPoints.size-1)
+                    if (calibrationStep > 0) calibrationStep--
+                    refreshDots()
+                    updateCalibrationText()
+                    setCaptureBusy(false)
+                }
+            }
         }
         calibrationCapture.setOnClickListener {
+            when (autoState) {
+                AutoState.FOUND -> { finishCalibration(); return@setOnClickListener }
+                AutoState.IDLE -> { findCircles(); return@setOnClickListener }
+                AutoState.SEARCHING -> return@setOnClickListener
+                null -> {}
+            }
             val active = pipeline
             if (active == null || !active.isRunning) {
                 updateCalibrationText("Camera is starting; try again")
@@ -307,8 +328,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateCalibrateButton() {
         calibrateButton.text = if (activeCalibration != null) "Recalibrate" else "Calibrate"
+        val units = if (tableSpacing != null) "mm" else "circle units"
         calibrationStatus.text = if (activeCalibration != null)
-            "Table calibrated · long-press to clear" else "Table not calibrated"
+            "Table calibrated ($units) · long-press to clear" else "Table not calibrated"
     }
 
     private fun clearRing() {
@@ -432,7 +454,9 @@ class MainActivity : AppCompatActivity() {
                         ring.show(sample.previewX,sample.previewY,sample.radiusX,sample.radiusY)
                     else clearRing()
                     if (sample.tableX != null && sample.tableY != null) {
-                        tableReadout.text = String.format(Locale.US,"table %.2f, %.2f",sample.tableX,sample.tableY)
+                        tableReadout.text = if (tableSpacing != null)
+                            String.format(Locale.US,"table %.0f, %.0f mm",sample.tableX,sample.tableY)
+                        else String.format(Locale.US,"table %.2f, %.2f",sample.tableX,sample.tableY)
                         if (tableReadout.visibility != View.VISIBLE) tableReadout.visibility = View.VISIBLE
                     } else if (tableReadout.visibility != View.GONE) tableReadout.visibility = View.GONE
                 }
@@ -441,12 +465,14 @@ class MainActivity : AppCompatActivity() {
         pipeline = next
         val loaded = if (calibrating) null else loadCalibration(mode)
         next.calibration = loaded?.first
+        next.tableSpacing = tableSpacing
         activeCalibration = loaded?.first
         if (!calibrating) lockedFocus = loaded?.second
         next.setTrackingEnabled(usbEnabled)
         next.setPreviewEnabled(previewEnabled)
         runOnUiThread {
-            if (calibrating) setCaptureBusy(false)
+            if (calibrating && autoState == AutoState.SEARCHING) showAutoState(AutoState.IDLE,"Camera restarted; try again")
+            else if (calibrating) setCaptureBusy(false)
             else if (loaded != null) showGrid(loaded.first) else tableOverlay.clear()
             updateCalibrateButton()
         }
@@ -589,18 +615,88 @@ class MainActivity : AppCompatActivity() {
         if (!previewEnabled) previewButton.isChecked = true
         mainControls.visibility = View.GONE
         calibrationPanel.visibility = View.VISIBLE
-        setCaptureBusy(false)
-        updateCalibrationText()
         val focus = latestFocus
         if (focusLockable() && focus != null) {
             lockedFocus = focus
             rebuildRequests()
         } else showMessage("Focus could not be locked")
+        findCircles()
+    }
+
+    /** Puck-on-each-circle fallback for when the printed circles cannot be found. */
+    private fun startPuckCalibration() {
+        autoState = null
+        calibrationStep = 0
+        capturedPoints.clear()
+        tableOverlay.clear()
+        updateCalibrationText()
+        setCaptureBusy(false)
+    }
+
+    /** Grabs one frame, finds the four circles off the UI thread, and shows the result for confirmation. */
+    private fun findCircles() {
+        capturedPoints.clear()
+        tableOverlay.clear()
+        val active = pipeline
+        if (active == null || !active.isRunning) { showAutoState(AutoState.IDLE,"Camera is starting; try again"); return }
+        showAutoState(AutoState.SEARCHING)
+        val token = ++captureToken
+        val generation = sessionGeneration
+        active.captureSnapshot { snapshot -> Thread({
+            val fit = fitCircles(snapshot)
+            runOnUiThread {
+                if (!calibrating || autoState != AutoState.SEARCHING || token != captureToken ||
+                    generation != sessionGeneration) return@runOnUiThread
+                if (fit.points != null && fit.calibration != null) {
+                    capturedPoints.addAll(fit.points)
+                    showGrid(fit.calibration)
+                    refreshDots()
+                    showAutoState(AutoState.FOUND)
+                } else showAutoState(AutoState.IDLE,fit.failure ?: "Circles not found")
+            }
+        },"circle-search").apply { isDaemon = true; start() } }
+    }
+
+    private fun fitCircles(snapshot: FastPuckPipeline.Snapshot): CircleFit = try {
+        when (val found = FaceoffCircleDetector.detect(snapshot.rgba,snapshot.width,snapshot.height)) {
+            is FaceoffCircleDetector.Result.Failed -> CircleFit(null,null,found.reason)
+            is FaceoffCircleDetector.Result.Ok -> {
+                val points = found.circles.map { snapshot.toSensor(it.x,it.y) }
+                CircleFit(points,TableCalibration.solve(points,TableGeometry.REFERENCE_POINTS,0L),null)
+            }
+        }
+    } catch (error: Exception) { CircleFit(null,null,error.message ?: "Circle search failed") }
+
+    private fun showAutoState(state: AutoState,extra: String? = null) {
+        autoState = state
+        calibrationTitle.text = if (state == AutoState.FOUND) "Check the four circles" else "Find the face-off circles"
+        calibrationProgress.progress = if (state == AutoState.FOUND) TableGeometry.LABELS.size else 0
+        calibrationText.text = when (state) {
+            AutoState.IDLE -> "Keep the robot end at the bottom of the preview and all four face-off circles " +
+                "in view and clear, then press Find."
+            AutoState.SEARCHING -> "Looking for the face-off circles…"
+            AutoState.FOUND -> "Dots 1–4 should sit on the robot-left, robot-right, human-right and human-left " +
+                "circles, with the grid through their centres. Confirm to save."
+        }
+        calibrationError.text = extra ?: ""
+        calibrationError.visibility = if (extra == null) View.GONE else View.VISIBLE
+        setCaptureBusy(state == AutoState.SEARCHING)
     }
 
     private fun setCaptureBusy(busy: Boolean) {
+        val auto = autoState
         calibrationCapture.isEnabled = !busy
-        calibrationCapture.text = if (busy) "Capturing…" else "Capture"
+        calibrationCapture.text = when (auto) {
+            null -> if (busy) "Capturing…" else "Capture"
+            AutoState.IDLE -> "Find"
+            AutoState.SEARCHING -> "Finding…"
+            AutoState.FOUND -> "Confirm"
+        }
+        calibrationBack.text = when (auto) {
+            null -> "Back"
+            AutoState.FOUND -> "Retry"
+            else -> "Use puck"
+        }
     }
 
     private fun updateCalibrationText(extra: String? = null) {
@@ -628,6 +724,7 @@ class MainActivity : AppCompatActivity() {
         } catch (error: IllegalArgumentException) {
             capturedPoints.clear()
             refreshDots()
+            if (autoState != null) { tableOverlay.clear(); showAutoState(AutoState.IDLE,error.message); return }
             calibrationStep = 0
             updateCalibrationText("${error.message} Start again at step 1.")
         }
@@ -674,6 +771,47 @@ class MainActivity : AppCompatActivity() {
         val labels = listOf("ROBOT" to (0.5 to -0.15),"HUMAN" to (0.5 to 1.15))
             .mapNotNull { (text,point) -> tableToPreview(calibration,point.first,point.second)?.let { text to it } }
         tableOverlay.setGrid(lines,labels)
+    }
+
+    private fun tableSizePrefs() = getSharedPreferences("table_geometry",MODE_PRIVATE)
+
+    private fun loadTableSpacing(): TableGeometry.Spacing? {
+        val across = tableSizePrefs().getString("across_mm",null)?.toDoubleOrNull()
+        val along = tableSizePrefs().getString("along_mm",null)?.toDoubleOrNull()
+        return if (across != null && along != null && across > 0 && along > 0) TableGeometry.Spacing(across,along) else null
+    }
+
+    /** Spacing only rescales output, so it applies to existing calibrations without recalibrating. */
+    private fun setTableSpacing(spacing: TableGeometry.Spacing?) {
+        tableSpacing = spacing
+        pipeline?.tableSpacing = spacing
+        val edit = tableSizePrefs().edit()
+        if (spacing == null) edit.clear()
+        else edit.putString("across_mm",spacing.acrossMm.toString()).putString("along_mm",spacing.alongMm.toString())
+        edit.apply()
+        updateCalibrateButton()
+    }
+
+    private fun showTableSizeDialog() {
+        val view = layoutInflater.inflate(R.layout.dialog_table_size,null)
+        val across = view.findViewById<TextInputEditText>(R.id.acrossInput)
+        val along = view.findViewById<TextInputEditText>(R.id.alongInput)
+        tableSpacing?.let {
+            across.setText(String.format(Locale.US,"%.1f",it.acrossMm))
+            along.setText(String.format(Locale.US,"%.1f",it.alongMm))
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Face-off circle spacing")
+            .setView(view)
+            .setNegativeButton("Cancel",null)
+            .setNeutralButton("Use circle units") { _,_ -> setTableSpacing(null) }
+            .setPositiveButton("Save") { _,_ ->
+                val a = across.text?.toString()?.trim()?.replace(',','.')?.toDoubleOrNull()
+                val b = along.text?.toString()?.trim()?.replace(',','.')?.toDoubleOrNull()
+                if (a == null || b == null || a <= 0 || b <= 0) showMessage("Enter both distances in mm")
+                else setTableSpacing(TableGeometry.Spacing(a,b))
+            }
+            .show()
     }
 
     private fun calibrationPrefs() = getSharedPreferences("table_calibration",MODE_PRIVATE)

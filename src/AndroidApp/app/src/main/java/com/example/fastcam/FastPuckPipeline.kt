@@ -79,10 +79,29 @@ class FastPuckPipeline(
     @Volatile var detectorBackend = "initializing"
         private set
     @Volatile var calibration: TableCalibration? = null
+    @Volatile var tableSpacing: TableGeometry.Spacing? = null
     @Volatile private var capture: Pair<PointAverager, (PointAverager.Result) -> Unit>? = null
     fun capturePoint(onResult: (PointAverager.Result) -> Unit) {
         capture = PointAverager() to onResult
     }
+
+    /** One upright colour frame (top row first), as shown in the preview. */
+    inner class Snapshot(val rgba: ByteArray, val width: Int, val height: Int) {
+        /** Snapshot pixel -> native sensor pixel, the same convention as the stream's x/y. */
+        fun toSensor(x: Double, y: Double): Pair<Double, Double> {
+            val (u, v) = PreviewCoordinates.toSensor((x+0.5)/width,(y+0.5)/height,rotation)
+            return (u*sensorWidth-0.5) to (v*sensorHeight-0.5)
+        }
+    }
+    @Volatile private var snapshotRequest: ((Snapshot) -> Unit)? = null
+    /** Reads the next camera frame back on the GL thread; [onResult] runs there, so hand work off. */
+    fun captureSnapshot(onResult: (Snapshot) -> Unit) { snapshotRequest = onResult }
+    private val snapshotScale = minOf(1.0, 1280.0 / maxOf(dims.first, dims.second))
+    private val snapshotWidth = (dims.first * snapshotScale).roundToInt().coerceAtLeast(1)
+    private val snapshotHeight = (dims.second * snapshotScale).roundToInt().coerceAtLeast(1)
+    private var snapshotTexture = 0
+    private var snapshotFramebuffer = 0
+    private var snapshotPixels: ByteBuffer? = null
     private val vertices: FloatBuffer = ByteBuffer.allocateDirect(16 * 4).order(ByteOrder.nativeOrder())
         .asFloatBuffer().apply {
             put(floatArrayOf(-1f,-1f, 0f,0f, 1f,-1f, 1f,0f, -1f,1f, 0f,1f, 1f,1f, 1f,1f)); position(0)
@@ -276,9 +295,10 @@ class FastPuckPipeline(
             val age = if (timestampRealtime && completed >= captureNs && completed-captureNs < 5_000_000_000L)
                 (completed-captureNs)/1e6 else null
             val cal = calibration
+            val spacing = tableSpacing
             val x = sensorPoint?.first?.times(sensorWidth)?.minus(0.5)
             val y = sensorPoint?.second?.times(sensorHeight)?.minus(0.5)
-            val table = if (x != null && y != null) cal?.toTable(x,y) else null
+            val table = if (x != null && y != null) cal?.toTable(x,y)?.let { TableGeometry.toOutput(it.first,it.second,spacing) } else null
             val sample = Sample(x,y,sensorPoint?.first,sensorPoint?.second,
                 u,v,(hit?.radius ?: 0.0)/maskWidth,(hit?.radius ?: 0.0)/maskHeight,
                 sourceRate.rate(completed),analysisRate.rate(completed),detectedRate.rate(completed),processingMs,age,showPreview,renderPreview,
@@ -300,7 +320,7 @@ class FastPuckPipeline(
                     put("x_normalized",sample.xNormalized ?: JSONObject.NULL); put("y_normalized",sample.yNormalized ?: JSONObject.NULL)
                     put("table_calibrated",cal != null)
                     put("table_x",sample.tableX ?: JSONObject.NULL); put("table_y",sample.tableY ?: JSONObject.NULL)
-                    put("table_units",TableGeometry.UNITS)
+                    put("table_units",TableGeometry.units(spacing))
                     put("table_calibration_id",cal?.id ?: JSONObject.NULL)
                     put("table_calibration_rms",cal?.rmsError ?: JSONObject.NULL)
                     put("analysis_width",maskWidth); put("analysis_height",maskHeight)
@@ -336,6 +356,11 @@ class FastPuckPipeline(
                     }
                 }
             } else previousPublishMs = 0.0
+            val requested = snapshotRequest
+            if (requested != null) {
+                if (snapshotRequest === requested) snapshotRequest = null
+                requested(readSnapshot())
+            }
             val previewStarted = SystemClock.elapsedRealtimeNanos()
             val clearPreview = !showPreview && lastPreviewState
             if (clearPreview || renderPreview) {
@@ -364,6 +389,34 @@ class FastPuckPipeline(
             val finished = SystemClock.elapsedRealtimeNanos()
             previousFrameWorkMs = (finished-started)/1e6
         } catch (error: Exception) { fail("GPU tracking: ${error.message}") }
+    }
+
+    /** Renders the camera texture upright into an offscreen RGBA buffer; same row order as the mask. */
+    private fun readSnapshot(): Snapshot {
+        if (snapshotFramebuffer == 0) {
+            val ids = IntArray(1)
+            GLES20.glGenTextures(1,ids,0)
+            snapshotTexture = ids[0]
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D,snapshotTexture)
+            textureParameters(GLES20.GL_TEXTURE_2D)
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D,0,GLES20.GL_RGBA,snapshotWidth,snapshotHeight,0,GLES20.GL_RGBA,GLES20.GL_UNSIGNED_BYTE,null)
+            GLES20.glGenFramebuffers(1,ids,0)
+            snapshotFramebuffer = ids[0]
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER,snapshotFramebuffer)
+            GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER,GLES20.GL_COLOR_ATTACHMENT0,GLES20.GL_TEXTURE_2D,snapshotTexture,0)
+            check(GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) == GLES20.GL_FRAMEBUFFER_COMPLETE) { "Snapshot framebuffer incomplete" }
+            snapshotPixels = ByteBuffer.allocateDirect(snapshotWidth*snapshotHeight*4).order(ByteOrder.nativeOrder())
+        }
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER,snapshotFramebuffer)
+        draw(snapshotWidth,snapshotHeight,false)
+        val pixels = snapshotPixels!!
+        pixels.position(0)
+        GLES20.glReadPixels(0,0,snapshotWidth,snapshotHeight,GLES20.GL_RGBA,GLES20.GL_UNSIGNED_BYTE,pixels)
+        checkGl("snapshot readback")
+        val rgba = ByteArray(snapshotWidth*snapshotHeight*4)
+        pixels.position(0)
+        pixels.get(rgba)
+        return Snapshot(rgba,snapshotWidth,snapshotHeight)
     }
 
     private fun makeCurrent(surface: EGLSurface) {
@@ -466,8 +519,8 @@ class FastPuckPipeline(
             if (pbuffer != EGL14.EGL_NO_SURFACE && context != EGL14.EGL_NO_CONTEXT &&
                 EGL14.eglMakeCurrent(display,pbuffer,pbuffer,context)) {
                 if (program != 0) GLES20.glDeleteProgram(program)
-                GLES20.glDeleteTextures(2,intArrayOf(cameraTexture,maskTexture),0)
-                GLES20.glDeleteFramebuffers(1,intArrayOf(framebuffer),0)
+                GLES20.glDeleteTextures(3,intArrayOf(cameraTexture,maskTexture,snapshotTexture),0)
+                GLES20.glDeleteFramebuffers(2,intArrayOf(framebuffer,snapshotFramebuffer),0)
             }
             EGL14.eglMakeCurrent(display,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_CONTEXT)
             if (window != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display,window)

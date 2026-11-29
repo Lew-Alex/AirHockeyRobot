@@ -53,7 +53,9 @@ class TableCalibration private constructor(private val h: DoubleArray, private v
                 "Points do not form a convex shape; the circles were visited in a crossed order"
             }
             // shortcut: a 180-degree mix-up (robot/human ends swapped) keeps the winding sign; the overlay labels reveal it
-            require(signedArea(quad) * signedArea(tablePoints.take(4)) > 0) {
+            // Image y points down while table y points away from the robot, so a camera looking
+            // down at the table always reverses the winding between the two point lists.
+            require(signedArea(quad) * signedArea(tablePoints.take(4)) < 0) {
                 "Points are mirrored; the circles were visited in the wrong order"
             }
             val (ts, sensors) = normalize(sensorPoints)
