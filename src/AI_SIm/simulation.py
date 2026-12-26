@@ -11,7 +11,7 @@ import pygame
 
 WINDOW_WIDTH  = 700
 WINDOW_HEIGHT = 900
-FPS           = 120
+FPS           = 60      # one sim step (dt = 1/60 s) per frame, so the demo runs in real time
 
 TABLE_MARGIN = 45
 TABLE_RECT = pygame.Rect(
@@ -36,11 +36,17 @@ MALLET_RADIUS            = 30
 PUCK_DRAG                = 32.0
 PUCK_MAX_SPEED           = 500.0
 PUCK_SPEED_SCALE         = 500.0   # puck speeds are divided by this for the observation and the hit reward
-MALLET_SPEED             = 2.0 * PIXELS_PER_METER
-MALLET_ACCELERATION      = 10.0 * PIXELS_PER_METER
+MALLET_SPEED             = 4.0 * PIXELS_PER_METER
+MALLET_ACCELERATION      = 20.0 * PIXELS_PER_METER
 MALLET_VELOCITY_NOISE    = 22.0
 SCRIPTED_OPPONENT_SPEED  = 0.20
 ACTION_REPEAT            = 4
+
+# The robot's mallet center can't get closer to its back wall than 5% of the table length (about 7 cm). It is meant to
+# stay out past 10% (about 14 cm): between the two it pays DEEP_PENALTY, so it only goes back there to reach a puck
+# behind it. Measured to the center. Applies to robot physics, so the self-play copy can go there too
+ROBOT_BACK_MARGIN        = 0.05 * TABLE_RECT.height
+ROBOT_SOFT_MARGIN        = 0.10 * TABLE_RECT.height
 
 # A puck slower than STALL_SPEED for STALL_STEPS steps (2 s) gets served again from the center
 STALL_SPEED              = 20.0
@@ -61,14 +67,57 @@ USER_GOAL_LINE_Y    = TABLE_RECT.bottom - PUCK_RADIUS
 
 # PPO reward shaping
 GOAL_REWARD             = 10.0
+GOAL_SPEED_REWARD       = 5.0       # extra on a goal, times the puck speed as it goes in / PUCK_SPEED_SCALE (capped at 1), full game only
 CONCEDED_GOAL_REWARD    = -10.0
 APPROACH_REWARD         = 0.00125
 HIT_DIRECTION_REWARD    = 0.20
 HIT_BACKWARD_PENALTY    = -0.75
 PUCK_BEHIND_PENALTY     = -0.001
-SHOT_ON_GOAL_REWARD     = 1.50
-BANK_SHOT_REWARD        = 0.50      # extra, when that shot on goal bounces off a side wall on the way (full game only)
+SHOT_ON_GOAL_REWARD     = 0.30      # was 1.50, a robot losing 72-0 to the attacker still got positive reward from its shots
+BANK_SHOT_REWARD        = 0.10      # extra, when that shot on goal bounces off a side wall on the way (full game only)
+BANK_GOAL_REWARD        = 3.0       # extra on a goal, when the robot's last touch went off a side wall before going in
+CONTROL_REWARD          = 1.0       # touch on a fast puck coming at us that leaves it slow, times the speed taken off / PUCK_SPEED_SCALE
+CONTROL_MIN_SPEED       = 0.3       # (fraction of PUCK_SPEED_SCALE) incoming puck has to be at least this fast to count
+CONTROL_MAX_SPEED_AFTER = 0.25      # (fraction of PUCK_SPEED_SCALE) and at most this fast after the touch
+FAST_RETURN_REWARD      = 0.25      # hit on our half that sends the puck forward, times (forward speed / PUCK_SPEED_SCALE)^2
+COME_OUT_REWARD         = 0.002     # per sim step while the puck is on our half, times how far the mallet is out from its back limit
+COME_OUT_DISTANCE       = 120       # (px) out this far from the back limit earns the full come-out reward
+# Trap drill (full game, training only): a fast shot comes at the robot, and the only reward is for stopping it.
+# Hitting it back across the center line just ends the round with nothing, so firing back can't win here
+TRAP_REWARD             = 5.0       # puck held slow on our half for DRILL_HOLD_STEPS after we touched it, ends the round
+DRILL_STOP_SPEED        = 0.15      # (fraction of PUCK_SPEED_SCALE) "slow" for the trap, at the hardest drill level
+DRILL_STOP_SPEED_EASY   = 0.30      # and at the easiest level
+DRILL_SPEED_EASY        = (0.15, 0.30)   # drill shot speed range (fractions of PUCK_MAX_SPEED) at the easiest level
+DRILL_SPEED_HARD        = (0.35, 0.90)   # and at the hardest
+DRILL_SLOW_TOUCH_REWARD = 1.0       # partial credit: first touch of the drill shot, times the speed it took off / PUCK_SPEED_SCALE
+DRILL_RETURN_PENALTY    = -1.0      # drill shot hit back over the center line
+DRILL_HOLD_STEPS        = 30        # (0.5 s) how long it has to stay slow
+DRILL_MAX_STEPS         = 300       # (5 s) round length, slow drill shots take up to 3 s just to arrive
+DRILL_REMOVED_PARTS     = ("hit_direction", "shot_on_goal", "bank_shot", "fast_return")   # forward-hit rewards are off in a drill
+# Strike drill (full game, training only): a shot comes at the robot and there is no opponent. The only rewards are
+# for a hard shot: slowing it down, then putting it in the goal. For a slow shot: putting it in the goal.
+# Conceding still costs CONCEDED_GOAL_REWARD, and the move and jitter penalties still apply
+STRIKE_HARD_SHARE       = 0.7            # fraction of drill shots that are hard
+STRIKE_HARD_SPEED       = (0.60, 1.00)   # (fractions of PUCK_MAX_SPEED)
+STRIKE_SLOW_SPEED       = (0.15, 0.30)
+STRIKE_CONTROLLED_SPEED = 0.30           # (fraction of PUCK_SPEED_SCALE) a hard shot this slow on our half after a touch is controlled
+STRIKE_CONTROL_REWARD   = 3.0            # once per round
+STRIKE_SLOW_TOUCH_REWARD = 1.0           # part credit: first touch of a hard shot, times the speed it took off / PUCK_SPEED_SCALE
+STRIKE_SPEED_REWARD     = 5.0            # extra on a drill goal, times the puck's speed going in (full bonus at the speed limit)
+STRIKE_MAX_STEPS        = 360            # 6 s
+DEEP_PENALTY            = -0.02          # per sim step at the 5% limit, fading to 0 at the 10% line (full game and drills)
+# Behind drill (full game, training only): the puck starts behind the mallet, still or moving, and there is no opponent.
+# The rewards are the normal game ones
+BEHIND_STILL_SHARE      = 0.5            # fraction of behind drills with a still puck
+BEHIND_SPEED            = (40.0, 350.0)  # px/s for the moving ones, any direction
+BEHIND_MAX_STEPS        = 360            # 6 s
+CENTER_REWARD           = 0.003          # per sim step while the puck is on the other half, times how close the mallet is to the middle (x)
+# Attack drill (full game, training only): a puck crawls from the center line toward the mallet, with a defender on the
+# other side. The rewards are the normal game ones
+ATTACK_SPEED            = (30.0, 120.0)  # px/s
+ATTACK_MAX_STEPS        = 360            # 6 s
 MOVE_PENALTY            = -0.005   # per sim step, times how hard the robot is commanded to move (0 to 1), full game only
+JITTER_PENALTY          = -0.01    # times the squared change in the command since the last step (a full reversal costs 4x), full game only
 
 
 # Training modes: "full" is the normal game (rewards above), "defense" and "offense" are scenarios for the two worker networks
@@ -94,8 +143,12 @@ OFFENSE_REWARDED_TOUCHES    = 2    # approach, hit direction and shot rewards on
                                    # otherwise a long rally of shots on goal would earn more than scoring
 
 # Opponent styles, speeds are fractions of the mallet's top speed (my picks, not measured)
-OPPONENT_STYLES = ("passive", "wanderer", "chaser", "attacker", "idle", "mixed")
-OPPONENT_SPEED = {"passive": SCRIPTED_OPPONENT_SPEED, "wanderer": 0.35, "chaser": 0.60, "attacker": 0.50}
+# "self" is a copy of the robot's own policy (self-play): it sees the table mirrored and moves with the robot's physics
+# "goalie" guards its goal line and blocks straight shots, but aims from the straight-line path, so bank shots fool it
+OPPONENT_STYLES = ("passive", "wanderer", "chaser", "attacker", "goalie", "idle", "mixed", "self")
+OPPONENT_SPEED = {"passive": SCRIPTED_OPPONENT_SPEED, "wanderer": 0.35, "chaser": 0.60, "attacker": 0.50, "goalie": 0.70}
+GOALIE_LINE_Y = TABLE_RECT.bottom - 60
+GOALIE_CLEAR_SPEED = 150.0   # a puck slower than this on the goalie's half gets cleared (attacker move) so it doesn't stall
 MIXED_OPPONENTS = ("passive", "wanderer", "chaser", "attacker")
 WANDER_STEPS = 60
 
@@ -114,6 +167,15 @@ TEXT_COLOR  = (240, 245, 247)
 
 def clamp(value, minimum, maximum):
     return max(minimum, min(value, maximum))
+
+
+# Flips a position or velocity top to bottom, so the red side can be seen as if it were the robot's side
+def mirror_position(position):
+    return pygame.Vector2(position.x, TABLE_RECT.top + TABLE_RECT.bottom - position.y)
+
+
+def mirror_velocity(velocity):
+    return pygame.Vector2(velocity.x, -velocity.y)
 
 
 # Launches the puck from the center toward one of the players
@@ -151,6 +213,46 @@ def reset_defense_puck(rng):
     speed = min(PUCK_MAX_SPEED, math.sqrt(2 * PUCK_DRAG * distance) * rng.uniform(1.1, 2.4))
     direction.scale_to_length(speed)
     return position, direction
+
+
+# Trap practice (full game): like the defense shot but always fast, so there is something to slow down
+# low / high = speed range as fractions of PUCK_MAX_SPEED (the trap drill starts slow and speeds up)
+def reset_trap_puck(rng, low=0.35, high=0.9):
+    position, velocity = reset_defense_puck(rng)
+    velocity.scale_to_length(rng.uniform(low, high) * PUCK_MAX_SPEED)
+    return position, velocity
+
+
+# Behind drill: the mallet starts somewhere out on its half and the puck anywhere behind it (nearer the robot's back wall)
+def reset_behind_puck(rng):
+    robot = pygame.Vector2(
+        rng.uniform(TABLE_RECT.left + MALLET_RADIUS, TABLE_RECT.right - MALLET_RADIUS),
+        rng.uniform(TABLE_RECT.top + 130, TABLE_RECT.centery - MALLET_RADIUS),
+    )
+    position = pygame.Vector2(robot)
+    while position.distance_to(robot) < PUCK_RADIUS + MALLET_RADIUS + 5:
+        position.update(
+            rng.uniform(TABLE_RECT.left + PUCK_RADIUS, TABLE_RECT.right - PUCK_RADIUS),
+            rng.uniform(TABLE_RECT.top + PUCK_RADIUS, robot.y - PUCK_RADIUS),
+        )
+
+    velocity = pygame.Vector2()
+    if rng.random() >= BEHIND_STILL_SHARE:
+        angle = rng.uniform(0, 2 * math.pi)
+        velocity.update(math.cos(angle), math.sin(angle))
+        velocity.scale_to_length(rng.uniform(*BEHIND_SPEED))
+
+    return robot, position, velocity
+
+
+# Attack drill: a slow puck just on the robot's side of the center line, crawling toward the robot's end
+def reset_attack_puck(rng):
+    position = pygame.Vector2(
+        rng.uniform(TABLE_RECT.left + 70, TABLE_RECT.right - 70),
+        rng.uniform(TABLE_RECT.centery - 100, TABLE_RECT.centery - PUCK_RADIUS),
+    )
+    velocity = pygame.Vector2(0, -rng.uniform(*ATTACK_SPEED)).rotate(rng.uniform(-30, 30))
+    return position, velocity
 
 
 # Offense scenario: the puck is on the robot's half, still or drifting slowly
@@ -192,7 +294,8 @@ def get_observation(puck_position, puck_velocity, robot_position, robot_velocity
 
 
 # Keeps a mallet on its own side of the center line
-def keep_mallet_on_half(position, top_half):
+# back_margin keeps the mallet's center at least that far from its own back wall (never closer than its radius)
+def keep_mallet_on_half(position, top_half, back_margin=0.0):
     position.x = clamp(
         position.x,
         TABLE_RECT.left + MALLET_RADIUS,
@@ -202,19 +305,20 @@ def keep_mallet_on_half(position, top_half):
     if top_half:
         position.y = clamp(
             position.y,
-            TABLE_RECT.top + MALLET_RADIUS,
+            TABLE_RECT.top + max(MALLET_RADIUS, back_margin),
             TABLE_RECT.centery - MALLET_RADIUS,
         )
     else:
         position.y = clamp(
             position.y,
             TABLE_RECT.centery + MALLET_RADIUS,
-            TABLE_RECT.bottom - MALLET_RADIUS,
+            TABLE_RECT.bottom - max(MALLET_RADIUS, back_margin),
         )
 
 
 # Moves the top robot from a velocity command (not perfect on purpose)
-def apply_robot_velocity(position, actual_velocity, velocity_x, velocity_y, dt, rng=None):
+# top_half=False moves the bottom mallet the same way (self-play opponent)
+def apply_robot_velocity(position, actual_velocity, velocity_x, velocity_y, dt, rng=None, top_half=True):
     random_source = rng or random
     command = pygame.Vector2(velocity_x, velocity_y)
 
@@ -238,7 +342,7 @@ def apply_robot_velocity(position, actual_velocity, velocity_x, velocity_y, dt, 
 
     # Stops that axis if the mallet hits a wall
     unconstrained_position = position.copy()
-    keep_mallet_on_half(position, top_half=True)
+    keep_mallet_on_half(position, top_half=top_half, back_margin=ROBOT_BACK_MARGIN)
 
     if position.x != unconstrained_position.x:
         actual_velocity.x = 0.0
@@ -474,6 +578,19 @@ class AirHockeyEnv:
         self.add_observation_noise = add_observation_noise
         self.rng = random.Random(seed)
 
+        # For opponent="self": takes the red side's 12-number observation, gives back a robot action [x, y]
+        self.opponent_policy = None
+        self.trap_rounds = 0.0   # fraction of full-game rounds that start with a fast shot at the robot (training only)
+        self.drill_rounds = 0.0  # fraction of full-game rounds that are trap drills (training only)
+        self.drill_level = 0.0   # 0 = slow drill shots and a loose "stopped", 1 = fast shots and a strict one (the trainer raises it)
+        self.drill = False
+        self.strike_rounds = 0.0  # fraction of full-game rounds that are strike drills
+        self.strike = False
+        self.behind_rounds = 0.0  # fraction of full-game rounds that are behind drills
+        self.behind = False
+        self.attack_rounds = 0.0  # fraction of full-game rounds that are attack drills
+        self.attack = False
+
         self.step_count = 0
         self.robot_score = 0
         self.user_score = 0
@@ -492,10 +609,22 @@ class AirHockeyEnv:
             self.rng.seed(seed)
 
         self.step_count = 0
+        self.drill = False
+        self.strike = False
+        self.strike_hard = False        # this round's shot is a hard one
+        self.strike_controlled = False  # a hard shot has been slowed down
+        self.behind = False
+        self.attack = False
+        self.drill_slow_steps = 0
+        self.drill_puck_arrived = False   # the drill shot has reached our half
+        self.drill_touched = False        # the robot has touched the drill shot
         self.robot_was_hitting = False
         self.robot_touched = False
         self.rewarded_touches = 0
         self.stalled_steps = 0
+        self.robot_touched_last = False   # the robot was the last mallet to touch the puck
+        self.banked_since_touch = False   # the puck went off a side wall since that touch
+        self.previous_action = pygame.Vector2()   # last command, for the jitter penalty
 
         # Robot starts at the top, user at the bottom
         self.robot_position.update(TABLE_RECT.centerx, TABLE_RECT.top + 90)
@@ -512,11 +641,37 @@ class AirHockeyEnv:
             self.opponent_style = self.opponent
         self.wander_target = pygame.Vector2(self.user_position)
         self.wander_steps_left = 0
+        self.opponent_action = None
+        self.opponent_steps_held = 0
+        self.goalie_target = pygame.Vector2(TABLE_RECT.centerx, GOALIE_LINE_Y)
 
         if self.mode == "defense":
             self.puck_position, self.puck_velocity = reset_defense_puck(self.rng)
         elif self.mode == "offense":
             self.puck_position, self.puck_velocity = reset_offense_puck(self.rng)
+        elif self.attack_rounds and self.rng.random() < self.attack_rounds:
+            self.attack = True
+            self.puck_position, self.puck_velocity = reset_attack_puck(self.rng)
+        elif self.behind_rounds and self.rng.random() < self.behind_rounds:
+            self.behind = True
+            self.opponent_style = "idle"
+            robot, self.puck_position, self.puck_velocity = reset_behind_puck(self.rng)
+            self.robot_position.update(robot)
+        elif self.strike_rounds and self.rng.random() < self.strike_rounds:
+            self.strike = True
+            self.opponent_style = "idle"
+            self.strike_hard = self.rng.random() < STRIKE_HARD_SHARE
+            self.puck_position, self.puck_velocity = reset_trap_puck(self.rng, *(STRIKE_HARD_SPEED if self.strike_hard else STRIKE_SLOW_SPEED))
+        elif self.drill_rounds and self.rng.random() < self.drill_rounds:
+            # Trap drill: fast shot at the robot, a still opponent (the puck should never get back to it)
+            self.drill = True
+            self.opponent_style = "idle"
+            level = self.drill_level
+            low = DRILL_SPEED_EASY[0] + (DRILL_SPEED_HARD[0] - DRILL_SPEED_EASY[0]) * level
+            high = DRILL_SPEED_EASY[1] + (DRILL_SPEED_HARD[1] - DRILL_SPEED_EASY[1]) * level
+            self.puck_position, self.puck_velocity = reset_trap_puck(self.rng, low, high)
+        elif self.trap_rounds and self.rng.random() < self.trap_rounds:
+            self.puck_position, self.puck_velocity = reset_trap_puck(self.rng)
         else:
             self.puck_position, self.puck_velocity = reset_puck(rng=self.rng)
 
@@ -534,12 +689,21 @@ class AirHockeyEnv:
         return self.observation()
 
     # The 12 numbers the policy sees (normalized + noisy), the last 4 are the predicted puck x + time at the 2 lines
-    def observation(self):
+    # side="user" gives the red mallet's view, flipped so red looks like it is the robot at the top
+    # (it still only sees the puck and itself, never the other mallet)
+    def observation(self, side="robot"):
+        if side == "user":
+            puck_position, puck_velocity = mirror_position(self.puck_position), mirror_velocity(self.puck_velocity)
+            own_position, own_velocity = mirror_position(self.user_position), mirror_velocity(self.user_velocity)
+        else:
+            puck_position, puck_velocity = self.puck_position, self.puck_velocity
+            own_position, own_velocity = self.robot_position, self.robot_velocity
+
         raw = get_observation(
-            self.puck_position,
-            self.puck_velocity,
-            self.robot_position,
-            self.robot_velocity,
+            puck_position,
+            puck_velocity,
+            own_position,
+            own_velocity,
             add_noise=self.add_observation_noise,
             rng=self.rng,
         )
@@ -586,6 +750,17 @@ class AirHockeyEnv:
         if style == "idle":
             return pygame.Vector2()
 
+        if style == "self":
+            # Decides every ACTION_REPEAT steps like the robot does, from its mirrored view, then flips the action back
+            if self.opponent_action is None or self.opponent_steps_held >= ACTION_REPEAT:
+                action = self.opponent_policy(self.observation(side="user"))
+                self.opponent_action = pygame.Vector2(clamp(float(action[0]), -1.0, 1.0), -clamp(float(action[1]), -1.0, 1.0))
+                if self.opponent_action.length() > 1:
+                    self.opponent_action.scale_to_length(1)
+                self.opponent_steps_held = 0
+            self.opponent_steps_held += 1
+            return self.opponent_action
+
         if style == "passive":
             return self._passive_user_action()
 
@@ -599,6 +774,20 @@ class AirHockeyEnv:
                 )
                 self.wander_steps_left = WANDER_STEPS
             return self._opponent_move_to(self.wander_target, OPPONENT_SPEED[style])
+
+        if style == "goalie":
+            puck_speed = self.puck_velocity.length()
+            if not (puck_on_user_half and puck_speed < GOALIE_CLEAR_SPEED):
+                if self.puck_velocity.y > 0:
+                    # Puck coming: go where its straight path crosses the goalie line (ignores wall bounces on purpose)
+                    target_x = self.puck_position.x + self.puck_velocity.x * (GOALIE_LINE_Y - self.puck_position.y) / self.puck_velocity.y
+                else:
+                    target_x = self.puck_position.x
+                # It reads the shot until the puck crosses onto its half, then commits (a bank off the wall on its half beats it)
+                if not (puck_on_user_half and self.puck_velocity.y > 0):
+                    self.goalie_target = pygame.Vector2(clamp(target_x, GOAL_LEFT, GOAL_RIGHT), GOALIE_LINE_Y)
+                return self._opponent_move_to(self.goalie_target, OPPONENT_SPEED[style])
+            # Slow puck on its half: falls through to the attacker move below and clears it
 
         if style == "chaser":
             # Goes straight at the puck whenever it is on its half
@@ -644,11 +833,16 @@ class AirHockeyEnv:
         return direction.normalize() * SCRIPTED_OPPONENT_SPEED
 
     # Reward for one step, goals are way bigger than the shaping stuff
-    def _reward(self, goal, robot_hit, puck_y_before_step, robot_dy, puck_distance_closed, action):
+    def _reward(self, goal, robot_hit, puck_y_before_step, robot_dy, puck_distance_closed, action, puck_velocity_before=None):
         parts = {}
 
         if goal == -1:
             parts["goal"] = GOAL_REWARD
+            # Faster goals are worth more: a goal at the speed limit gets the full bonus
+            parts["goal_speed"] = GOAL_SPEED_REWARD * min(self.puck_velocity.length() / PUCK_SPEED_SCALE, 1.0)
+            # Scored off a side wall
+            if self.robot_touched_last and self.banked_since_touch:
+                parts["bank_goal"] = BANK_GOAL_REWARD
         elif goal == 1:
             parts["goal"] = CONCEDED_GOAL_REWARD
         else:
@@ -668,16 +862,49 @@ class AirHockeyEnv:
                     if count_wall_bounces(self.puck_position.x, self.puck_position.y, self.puck_velocity.x, self.puck_velocity.y, USER_GOAL_LINE_Y) >= 1:
                         parts["bank_shot"] = BANK_SHOT_REWARD
 
+                if puck_velocity_before is not None and puck_y_before_step < TABLE_RECT.centery:
+                    speed_before = puck_velocity_before.length() / PUCK_SPEED_SCALE
+                    speed_after = self.puck_velocity.length() / PUCK_SPEED_SCALE
+
+                    # Control: a fast puck coming at us is left slow on our side (and not going in our own goal)
+                    if (puck_velocity_before.y < 0 and speed_before >= CONTROL_MIN_SPEED
+                            and speed_after <= CONTROL_MAX_SPEED_AFTER and not self._puck_heading_into_own_goal()):
+                        parts["control"] = CONTROL_REWARD * (speed_before - speed_after)
+
+                    # Fast return: squared, so a hard hit is worth much more than a soft push
+                    if self.puck_velocity.y > 0:
+                        parts["fast_return"] = FAST_RETURN_REWARD * min(self.puck_velocity.y / PUCK_SPEED_SCALE, 1.0) ** 2
+
             # Puck on our half, getting closer to it is rewarded
             if puck_y_before_step < TABLE_RECT.centery:
                 parts["approach"] = APPROACH_REWARD * puck_distance_closed
+
+            # Puck on our half: being out from the back limit is rewarded, so it doesn't hide on its goal line
+            if puck_y_before_step < TABLE_RECT.centery:
+                back_limit = TABLE_RECT.top + max(MALLET_RADIUS, ROBOT_SOFT_MARGIN)
+                parts["come_out"] = COME_OUT_REWARD * clamp((self.robot_position.y - back_limit) / COME_OUT_DISTANCE, 0.0, 1.0)
+
+            # Puck on their half: wait in the middle of the table (left to right), ready for a shot either way
+            if puck_y_before_step >= TABLE_RECT.centery:
+                off_center = abs(self.robot_position.x - TABLE_RECT.centerx) / (TABLE_RECT.width / 2 - MALLET_RADIUS)
+                parts["center"] = CENTER_REWARD * clamp(1.0 - off_center, 0.0, 1.0)
 
             # Puck behind the mallet (toward the robot's own goal) costs a little every step
             if self.puck_position.y <= self.robot_position.y:
                 parts["puck_behind"] = PUCK_BEHIND_PENALTY
 
+        # Cost for sitting back past the 10% line, more the deeper it is
+        depth = (TABLE_RECT.top + ROBOT_SOFT_MARGIN - self.robot_position.y) / (ROBOT_SOFT_MARGIN - ROBOT_BACK_MARGIN)
+        if depth > 0:
+            parts["deep"] = DEEP_PENALTY * min(depth, 1.0)
+
         # Small cost for moving, so the robot does not wander for no reason
         parts["move"] = MOVE_PENALTY * action.length()
+
+        # Cost for changing the command, so it moves smoothly instead of flicking back and forth. The policy picks a new
+        # command every ACTION_REPEAT steps, so this is only nonzero on the step where the command changes
+        parts["jitter"] = JITTER_PENALTY * (action - self.previous_action).length_squared()
+        self.previous_action = action.copy()
 
         return sum(parts.values()), parts
 
@@ -789,6 +1016,39 @@ class AirHockeyEnv:
 
         return "none"
 
+    # Strike drill: returns outcome, terminated and the only reward parts that count in it
+    def _strike_outcome(self, goal, full_game_parts, speed_taken_off):
+        parts = {name: full_game_parts[name] for name in ("move", "jitter", "deep") if name in full_game_parts}
+        puck_on_our_half = self.puck_position.y < TABLE_RECT.centery
+        arrived_before = self.drill_puck_arrived
+        self.drill_puck_arrived = arrived_before or puck_on_our_half
+
+        if self.strike_hard and speed_taken_off > 0:
+            parts["slow_touch"] = STRIKE_SLOW_TOUCH_REWARD * speed_taken_off / PUCK_SPEED_SCALE
+
+        if (self.strike_hard and not self.strike_controlled and self.robot_touched and puck_on_our_half
+                and self.puck_velocity.length() <= STRIKE_CONTROLLED_SPEED * PUCK_SPEED_SCALE
+                and not self._puck_heading_into_own_goal()):
+            self.strike_controlled = True
+            parts["strike_control"] = STRIKE_CONTROL_REWARD
+
+        if goal == 1:
+            parts["goal"] = CONCEDED_GOAL_REWARD
+            return "conceded", True, parts
+        if goal == -1:
+            # A hard shot fired straight back in earns nothing, it has to be slowed down first
+            if self.strike_hard and not self.strike_controlled:
+                return "scored uncontrolled", True, parts
+            parts["goal"] = GOAL_REWARD
+            parts["goal_speed"] = STRIKE_SPEED_REWARD * min(self.puck_velocity.length() / PUCK_SPEED_SCALE, 1.0)
+            return "scored", True, parts
+
+        # The puck is back on the empty half: over if nobody sent it, it bounced off the far end, or it died there
+        if arrived_before and not puck_on_our_half:
+            if not self.robot_touched or self.puck_velocity.y <= 0 or self.stalled_steps >= STALL_STEPS:
+                return "missed", True, parts
+        return "none", False, parts
+
     # Plays one step
     def step(self, action, user_action=None):
         if len(action) != 2:
@@ -832,13 +1092,17 @@ class AirHockeyEnv:
         )
 
         user_command = normalized_user_action * MALLET_SPEED
-        apply_user_velocity(
-            self.user_position,
-            self.user_velocity,
-            user_command.x,
-            user_command.y,
-            self.dt,
-        )
+        if self.opponent_style == "self" and user_action is None:
+            # A copy of the robot gets the robot's acceleration limit and command noise too, so the match is fair
+            apply_robot_velocity(self.user_position, self.user_velocity, user_command.x, user_command.y, self.dt, rng=self.rng, top_half=False)
+        else:
+            apply_user_velocity(
+                self.user_position,
+                self.user_velocity,
+                user_command.x,
+                user_command.y,
+                self.dt,
+            )
 
         # Hits first, then puck movement + goals
         puck_y_before_step = self.puck_position.y
@@ -849,13 +1113,26 @@ class AirHockeyEnv:
             self.robot_position,
             self.robot_velocity,
         )
-        user_hit = collide_puck_with_mallet(
+        # The strike and behind drills have no opponent mallet on the table
+        user_hit = not (self.strike or self.behind) and collide_puck_with_mallet(
             self.puck_position,
             self.puck_velocity,
             self.user_position,
             self.user_velocity,
         )
+        # Who touched it last, for the bank goal reward
+        if robot_hit and not self.robot_was_hitting:
+            self.robot_touched_last = True
+            self.banked_since_touch = False
+        elif user_hit:
+            self.robot_touched_last = False
+
+        velocity_x_before_walls = self.puck_velocity.x
         goal = update_puck(self.puck_position, self.puck_velocity, self.dt)
+
+        # A side wall bounce flips the x velocity
+        if velocity_x_before_walls * self.puck_velocity.x < 0:
+            self.banked_since_touch = True
 
         self.step_count += 1
         puck_distance_closed = puck_distance_before_step - self.robot_position.distance_to(self.puck_position)
@@ -869,6 +1146,7 @@ class AirHockeyEnv:
                 robot_dy=self.robot_position.y - robot_y_before_step,
                 puck_distance_closed=puck_distance_closed,
                 action=clipped_action,
+                puck_velocity_before=puck_velocity_before_step,
             )
         self.robot_was_hitting = robot_hit
 
@@ -883,13 +1161,65 @@ class AirHockeyEnv:
 
         # Full game: a stalled puck gets served again, otherwise nobody plays it
         if self.mode == "full":
-            if self.stalled_steps >= STALL_STEPS and goal == 0:
+            if self.stalled_steps >= STALL_STEPS and goal == 0 and not self.drill and not self.strike and not self.behind and not self.attack:
                 self.puck_position, self.puck_velocity = reset_puck(rng=self.rng)
                 self.stalled_steps = 0
+                self.robot_touched_last = False
 
             outcome = {-1: "scored", 1: "conceded", 0: "none"}[goal]
             terminated = goal != 0
             truncated = self.step_count >= self.max_steps
+
+            if self.drill:
+                for name in DRILL_REMOVED_PARTS:
+                    reward_parts.pop(name, None)
+                puck_on_our_half = self.puck_position.y < TABLE_RECT.centery
+                # Partial credit for the first touch, by how much speed it took off the shot
+                if hit_started and not self.drill_touched and puck_velocity_before_step.y < 0:
+                    speed_taken_off = puck_velocity_before_step.length() - self.puck_velocity.length()
+                    if speed_taken_off > 0:
+                        reward_parts["slow_touch"] = DRILL_SLOW_TOUCH_REWARD * speed_taken_off / PUCK_SPEED_SCALE
+                self.drill_touched = self.drill_touched or hit_started
+
+                stop_speed = DRILL_STOP_SPEED_EASY + (DRILL_STOP_SPEED - DRILL_STOP_SPEED_EASY) * self.drill_level
+                if self.robot_touched and puck_on_our_half and self.puck_velocity.length() < stop_speed * PUCK_SPEED_SCALE:
+                    self.drill_slow_steps += 1
+                else:
+                    self.drill_slow_steps = 0
+
+                if goal == 0 and self.drill_slow_steps >= DRILL_HOLD_STEPS:
+                    reward_parts["trap"] = TRAP_REWARD
+                    outcome, terminated = "trapped", True
+                elif goal == 0 and self.drill_puck_arrived and not puck_on_our_half:
+                    # Back over the line (hit, or off our back wall), no reward
+                    outcome, terminated = ("returned" if self.robot_touched else "bounced back"), True
+                    if self.robot_touched:
+                        reward_parts["drill_return"] = DRILL_RETURN_PENALTY
+                self.drill_puck_arrived = self.drill_puck_arrived or puck_on_our_half
+                truncated = self.step_count >= DRILL_MAX_STEPS
+                reward = sum(reward_parts.values())
+
+            if self.behind:
+                # Over once a puck on the empty half has bounced off the far end or died there. No re-serve on our half
+                puck_on_their_half = self.puck_position.y >= TABLE_RECT.centery
+                if goal == 0 and puck_on_their_half and (self.puck_velocity.y <= 0 or self.stalled_steps >= STALL_STEPS):
+                    outcome, terminated = "missed", True
+                truncated = self.step_count >= BEHIND_MAX_STEPS
+
+            if self.attack:
+                # One chance: no re-serve, the round is over if the puck dies
+                if goal == 0 and self.stalled_steps >= STALL_STEPS:
+                    outcome, terminated = "missed", True
+                truncated = self.step_count >= ATTACK_MAX_STEPS
+
+            if self.strike:
+                speed_taken_off = 0.0
+                if hit_started and not self.drill_touched and puck_velocity_before_step.y < 0:
+                    speed_taken_off = max(puck_velocity_before_step.length() - self.puck_velocity.length(), 0.0)
+                self.drill_touched = self.drill_touched or hit_started
+                outcome, terminated, reward_parts = self._strike_outcome(goal, reward_parts, speed_taken_off)
+                truncated = self.step_count >= STRIKE_MAX_STEPS
+                reward = sum(reward_parts.values())
         else:
             # Scenarios end on a goal, a clear, a stop, or the time limit, and use their own rewards
             outcome = self._scenario_outcome(goal)
@@ -918,6 +1248,10 @@ class AirHockeyEnv:
             "reward_parts": reward_parts,
             "step_count": self.step_count,
             "mode": self.mode,
+            "drill": self.drill,
+            "strike": self.strike,
+            "behind": self.behind,
+            "attack": self.attack,
             "outcome": outcome,
             "opponent": self.opponent_style,
         }
@@ -1114,6 +1448,14 @@ def main():
     observation = environment.reset()
     policy = ActorCritic()
     round_parts = {}
+
+    # --opponent self: red is the same policy instead of your mouse
+    self_play_view = args.opponent == "self"
+    if self_play_view:
+        def opponent_policy(red_observation):
+            with torch.no_grad():
+                return policy.act(torch.tensor(red_observation, dtype=torch.float32), explore=False)[1].tolist()
+        environment.opponent_policy = opponent_policy
     held_action = None
     frames_held = 0
 
@@ -1151,7 +1493,9 @@ def main():
 
         # Red player follows the mouse (or wasd with --keyboard)
         keys = pygame.key.get_pressed()
-        if args.keyboard:
+        if self_play_view:
+            user_action = None
+        elif args.keyboard:
             user_action = pygame.Vector2(
                 int(keys[pygame.K_d]) - int(keys[pygame.K_a]),
                 int(keys[pygame.K_s]) - int(keys[pygame.K_w]),
