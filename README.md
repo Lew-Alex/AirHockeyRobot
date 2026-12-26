@@ -1,96 +1,135 @@
 # Air Hockey Robot
 
-A robotic air-hockey table. A camera tracks the puck, a policy trained in
-simulation decides where the mallet should go, and an ESP32 drives two brushed
-DC motors through off-board motor drivers.
+Vision-guided, reinforcement-learning-controlled air-hockey robot: camera-based puck tracking, a PPO policy trained in a custom physics simulator, and an ESP32 motion layer driving a two-motor belt gantry.
 
-This is a personal project in progress. The status table below separates what
-exists in this repository from what is only planned.
+> **Project state:** the policy plays in simulation, puck tracking runs on real cameras, and the gantry has moved under test electronics. Vision, policy and motion are not yet integrated.
 
-## Status
+## Highlights
 
-| Area | Status |
+- **PPO implemented from scratch** in PyTorch: GAE(λ), clipped surrogate objective, minibatch updates and gradient clipping, with no RL library.
+- **Custom simulator** in Pygame with drag, wall restitution, mallet collisions, mallet velocity and acceleration limits, and injected sensor noise.
+- **Self-play** against a pool of past policy snapshots, mixed with scripted opponents and targeted practice drills.
+- **On-device vision** on Android: GPU colour thresholding, a native C++ detector and homography-based table calibration.
+- **Custom breakout PCB** for the ESP32, defined in code, with conditioned encoder and limit-switch inputs.
+
+## System architecture
+
+```text
+┌────────┐   frames   ┌──────────────────────────────┐   USB    ┌────────┐  PWM/DIR  ┌─────────┐
+│ Camera │ ─────────> │ Host computer                │ <──────> │ ESP32  │ ────────> │ Motor   │──> 2 × 24 V
+└────────┘            │ detect → estimate → policy   │  serial  └────────┘           │ drivers │    775 motors
+                      └──────────────────────────────┘              ▲                └─────────┘
+                                                                    └── encoders · limit switches · e-stop sense
+```
+
+This is the target design. The stages are not yet integrated.
+
+## Reinforcement learning
+
+### Problem formulation
+
+| | |
 |---|---|
-| Puck tracker (webcam, HSV yellow mask) | Prototype works on a webcam. No table calibration, filtering or bounce handling yet. |
-| Android camera apps | Native GPU/C++ USB tracker and an optional high-speed recorder with Python tracking and annotated MP4 export. Both stream XY over TCP port 8765. See `src/AndroidApp/README.md`. |
-| Camera latency test (OpenCV) | Script exists. Results are not recorded in this repo. |
-| Simulation (Pygame) | Physics, scripted opponent and reward shaping exist. |
-| PPO training | Actor and critic exist. The trainer collects a short rollout only. GAE, the PPO update and the training loop are not written. |
-| Breakout PCB (Freenove ESP32 WROOM Board) | Designed and passes Prometheus checks and KiCad DRC. **Not ordered, assembled or tested.** |
-| Motor drivers, power supply | Candidates only. Nothing is decided (see `docs/hardware.md`). |
-| ESP32 firmware | Not started. |
-| ROS 2 integration | Not started. |
+| **Observation** (12-D) | Puck position and velocity, mallet position and velocity, predicted crossing position and time at two lines. No opponent state. |
+| **Action** (2-D, continuous) | Target mallet velocity in [-1, 1]² |
+| **Control rate** | 15 Hz (physics at 60 Hz, action repeat of 4) |
+| **Policy** | Gaussian actor, 2 × 64 tanh layers, learned standard deviation with a floor of 0.2 |
+| **Value function** | Separate 2 × 64 tanh critic |
+| **Sim limits** | 54 in table, 3 m/s puck, 4 m/s and 20 m/s² mallet |
+
+Mallet limits are simulation settings and are not yet calibrated against the hardware.
+
+### Algorithm
+
+```text
+δ_t = r_t + γ·V(s_t+1) − V(s_t)
+A_t = δ_t + γλ·A_t+1
+L   = −E[ min(ρ_t·A_t, clip(ρ_t, 1−ε, 1+ε)·A_t) ] + c_v·(V(s_t) − R_t)²
+```
+
+`γ = 0.99`, `λ = 0.95`, `ε = 0.2`, `c_v = 0.5`, 2,048-step rollouts, 10 epochs, minibatches of 256, Adam.
+
+### Training curriculum
+
+Training time is split between full games (self-play and scripted opponents) and three drills:
+
+| Drill | Skill targeted |
+|---|---|
+| Hard shot | Absorb a fast shot, then score |
+| Puck behind | Recover a puck between the mallet and its own goal |
+| Attack | Score on a defender from a slow puck |
+
+Rewards are dominated by goals, with smaller shaping terms for shots on goal, control, bank shots and positioning, and penalties for jitter and crowding its own back wall.
+
+### Results (simulation)
+
+Best saved policy as of 2026-12-25, 100 rounds per scripted opponent:
+
+| Opponent | passive | wanderer | goalie | attacker | chaser |
+|---|---|---|---|---|---|
+| Goals for–against | 81–12 | 96–4 | 74–16 | 42–55 | 18–71 |
+
+**Known limitations:** it loses to aggressive opponents, controls only about 1 in 3 hard shots, and rarely beats a set defence.
 
 ## Repository layout
 
 ```text
 .
-├── README.md
-├── CLAUDE.md                      Project notes for AI coding assistants
-├── docs/                          Architecture, hardware, PCB, perception, training plan
-├── .claude/skills/                Project skills (PCB build, PPO training, iPhone app)
+├── docs/                   Architecture, hardware, PCB, perception, training
 └── src/
-    ├── AI_SIm/                    Pygame simulation and PPO code
-    ├── AndroidApp/                Native USB tracker and optional recorder
-    ├── perception/
-    │   ├── prototype/             Webcam yellow-puck tracker
-    │   └── input_testing/         Camera latency test script
-    └── test_pcb/                  Breakout PCB (Prometheus) and fabrication outputs
+    ├── AI_SIm/             Simulator, PPO trainer, run comparison
+    ├── AndroidApp/         USB tracker and high-speed recorder
+    ├── perception/         Webcam tracker, latency tests, stream tools
+    ├── test_pcb/           Breakout PCB, through-hole
+    └── test_pcb_jlc/       SMD variant for JLCPCB assembly
 ```
 
-## System overview
+## Getting started
 
-```text
-camera ──> Mac ──(USB serial)──> ESP32 ──PWM/DIR──> motor drivers ──> 2 × 775 motors
- (puck)   tracking, filter,        │                     ^
-          policy                   └── encoders, limit switches, e-stop sense
+### Simulation and training (`src/AI_SIm`)
+
+```bash
+pip install -r requirements.txt
+
+# train
+python ppo_trainer_v2.py --opponent mixed --self_play 0.5 --puck_max_speed 1772 --updates 1000 --out my_policy.pt
+
+# play against the result with the mouse
+python simulation.py --view_model my_policy_best.pt --puck_max_speed 1772
 ```
 
-The Mac is meant to run perception and the trained policy. The ESP32 handles the
-low-level motor interface through the breakout PCB. See `docs/architecture.md`.
+Trained weights are not committed. `compare_runs.py` trains several seeds in parallel; most of its presets resume from local checkpoints.
 
-## Quick start
-
-Run each command from the folder named in front of it.
-
-**Puck tracker** (`src/perception/prototype`)
+### Webcam tracker (`src/perception/prototype`)
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
-python3 -m pip install -r requirements.txt
-python3 puck_tracker.py                 # add --camera 1 if the wrong camera opens
+pip install -r requirements.txt
+python3 puck_tracker.py
 python3 -m unittest discover -s tests
 ```
 
-**Camera latency test** (repository root, using the tracker's environment)
+### Android
 
-```bash
-src/perception/prototype/.venv/bin/python src/perception/input_testing/camera_latency.py
-```
+See [`src/AndroidApp/README.md`](src/AndroidApp/README.md).
 
-**Simulation** (`src/AI_SIm`, needs `pip install -r requirements.txt`)
+### PCB (`src/test_pcb`)
 
-```bash
-python3 simulation.py                   # Pygame demo: N switches mode, M is manual, Space resets
-python3 ppo_trainer.py                  # short rollout, prints rewards and advantages
-```
-
-Torch 2.0.x prints a "Failed to initialize NumPy" warning when NumPy 2 is installed.
-It is harmless here; upgrade torch or use `numpy<2` to remove it.
-
-**PCB** (`src/test_pcb`). Prometheus needs Java 17+; FreeRouting 2.0.1 needs
-Java 21. If only Java 17 is installed, point `PROMETHEUS_JAVA` at a Java 21
-runtime first.
+Requires Prometheus, Java 17+ and Java 21 (FreeRouting).
 
 ```bash
 prometheus board.py out/ --spec req.json --json
-python3 tools/verify_nets.py            # checks the generated netlists against board.py
+python3 tools/verify_nets.py
 ```
+
+## Roadmap
+
+1. Fabricate and bring up the breakout PCB.
+2. Select motor drivers and power supply.
+3. Tune and validate closed-loop velocity control.
+4. Add Kalman state estimation with latency compensation.
+5. Identify real dynamics, update the simulator, retrain and deploy.
 
 ## Documentation
 
-- `docs/architecture.md`: components and data flow
-- `docs/hardware.md`: parts in hand, candidates and open decisions
-- `docs/pcb.md`: connector and pin map, assembly and bring-up checklist
-- `docs/perception.md`: camera plan, filtering and what the policy receives
-- `docs/training-plan.md`: PPO status and the remaining steps
+[Architecture](docs/architecture.md) · [Hardware](docs/hardware.md) · [PCB](docs/pcb.md) · [PCB schematic guide](docs/pcb-schematic-guide.md) · [Perception](docs/perception.md) · [Training plan](docs/training-plan.md) · [Model optimization course plan](docs/model-optimization-course-plan.md)
