@@ -67,9 +67,9 @@ Best saved policy as of 2026-12-25, 100 rounds per scripted opponent:
 
 | Opponent | passive | wanderer | goalie | attacker | chaser |
 |---|---|---|---|---|---|
-| Goals for–against | 81–12 | 96–4 | 74–16 | 42–55 | 18–71 |
+| Goals for–against | 75–20 | 93–7 | 77–16 | 56–35 | 27–57 |
 
-**Known limitations:** it loses to aggressive opponents, controls only about 1 in 3 hard shots, and rarely beats a set defence.
+**Known limitations:** it still loses to the chaser, controls only about 3 in 10 hard shots, and rarely beats a set defence.
 
 ## Repository layout
 
