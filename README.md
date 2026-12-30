@@ -7,7 +7,7 @@ Vision-guided, reinforcement-learning-controlled air-hockey robot: camera-based 
 ## Highlights
 
 - **PPO implemented from scratch** in PyTorch: GAE(λ), clipped surrogate objective, minibatch updates and gradient clipping, with no RL library.
-- **Custom simulator** in Pygame with drag, wall restitution, mallet collisions, mallet velocity and acceleration limits, and injected sensor noise.
+- **Custom simulator** in Pygame with drag, wall restitution, mallet collisions, mallet velocity and acceleration limits, injected sensor noise and an optional camera delay on the puck.
 - **Self-play** against a pool of past policy snapshots, mixed with scripted opponents and targeted practice drills.
 - **On-device vision** on Android: GPU colour thresholding, a native C++ detector and homography-based table calibration.
 - **Custom breakout PCB** for the ESP32, defined in code, with conditioned encoder and limit-switch inputs.
@@ -67,13 +67,13 @@ Rewards are dominated by goals, with smaller shaping terms for shots on goal, co
 
 ### Results (simulation)
 
-Best saved policy as of 2026-12-25, 100 rounds per scripted opponent:
+The current policy was picked by a tournament between the 156 saved models, in which the strongest played each other from both ends of the table. It took 60% of the goals in the final, ahead of every other finalist. Against the scripted opponents, 100 rounds each, 3 m/s puck, no puck delay:
 
 | Opponent | passive | wanderer | goalie | attacker | chaser |
 |---|---|---|---|---|---|
-| Goals for–against | 75–20 | 93–7 | 77–16 | 56–35 | 27–57 |
+| Goals for–against | 90–7 | 99–1 | 68–12 | 50–37 | 28–52 |
 
-**Known limitations:** it still loses to the chaser, controls only about 3 in 10 hard shots, and rarely beats a set defence.
+**Known limitations:** it still loses to the chaser and controls only about 6 in 100 hard shots (some earlier policies managed about 33, but lost to this one head to head). It was trained without puck delay and has not been tested with it. Longer training did not reliably make it stronger: several later runs lost to it.
 
 ## Repository layout
 
