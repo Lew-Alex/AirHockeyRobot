@@ -10,7 +10,7 @@ discussed but not decided), **open** (needs a decision or a measurement).
 |---|---|---|
 | Camera | Sees the table and puck | Webcam prototype implemented. iPhone 13 at 120 fps under investigation. |
 | Mac | Perception, state estimation, policy, serial link to the ESP32 | Tracker prototype implemented. The rest is not started. |
-| ESP32 (DevKitC V4) | Reads encoders, limit switches and e-stop sense, outputs PWM and DIR to the drivers | Pins assigned on the PCB. Firmware not started. |
+| ESP32 (DevKitC V4) | Reads encoders, limit switches and e-stop sense, outputs PWM and DIR to the drivers | Pins assigned on the PCB. Teleop firmware written (`src/firmware/teleop_esp32`), not run on hardware. |
 | Breakout PCB | Connectors and signal conditioning between the ESP32 and everything else | Designed, checks pass, not built. |
 | Motor drivers | Drive two brushed DC motors from 24 V | **Open.** Candidates in `hardware.md`. |
 | Motors | Two 24 V brushed 775 motors with Hall encoders, moving the mallet through belts | Mechanics designed in Fusion 360. |
@@ -40,8 +40,12 @@ encoders (via ESP32) ───────────> mallet position and velo
 
 ## Interfaces that are not defined yet
 
-- The serial protocol between the Mac and the ESP32 (message format, rate,
-  watchdog behaviour).
+The serial protocol for teleop (velocity or acceleration commands, 100 Hz state reports,
+150 ms watchdog) is written in `serial-protocol.md`; it may change once the
+policy drives the robot.
+
+Still open:
+
 - Real table dimensions and units. The simulator works in pixels in a 700 x 900
   window; the real robot needs SI units and measured speed limits.
 - Which machine runs the policy. ROS 2 is primarily supported on Ubuntu and

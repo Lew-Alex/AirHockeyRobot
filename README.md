@@ -24,6 +24,10 @@ Vision-guided, reinforcement-learning-controlled air-hockey robot: camera-based 
 
 This is the target design. The stages are not yet integrated.
 
+## Teleop and firmware
+
+A Pygame GUI (`src/teleop`) drives the mallet over serial and logs commands and state to CSV. The ESP32 firmware (`src/firmware/teleop_esp32`) takes velocity or acceleration commands, limits speed, acceleration and travel, and stops if commands stop arriving. The firmware compiles and its limiter passes host tests, and the GUI has been used with a fake device only. **Neither has been run against a real ESP32 or motors.** See the [serial protocol](docs/serial-protocol.md).
+
 ## Reinforcement learning
 
 ### Problem formulation
@@ -79,6 +83,8 @@ Best saved policy as of 2026-12-25, 100 rounds per scripted opponent:
 └── src/
     ├── AI_SIm/             Simulator, PPO trainer, run comparison
     ├── AndroidApp/         USB tracker and high-speed recorder
+    ├── firmware/           ESP32 teleop firmware (PlatformIO)
+    ├── teleop/             Teleop GUI and fake ESP32
     ├── perception/         Webcam tracker, latency tests, stream tools
     ├── test_pcb/           Breakout PCB, through-hole
     └── test_pcb_jlc/       SMD variant for JLCPCB assembly
@@ -132,4 +138,4 @@ python3 tools/verify_nets.py
 
 ## Documentation
 
-[Architecture](docs/architecture.md) · [Hardware](docs/hardware.md) · [PCB](docs/pcb.md) · [PCB schematic guide](docs/pcb-schematic-guide.md) · [Perception](docs/perception.md) · [Training plan](docs/training-plan.md) · [Model optimization course plan](docs/model-optimization-course-plan.md)
+[Architecture](docs/architecture.md) · [Hardware](docs/hardware.md) · [PCB](docs/pcb.md) · [PCB schematic guide](docs/pcb-schematic-guide.md) · [Serial protocol](docs/serial-protocol.md) · [Perception](docs/perception.md) · [Training plan](docs/training-plan.md) · [Model optimization course plan](docs/model-optimization-course-plan.md)
