@@ -18,7 +18,8 @@ exists in this repository from what is only planned.
 | PPO training | Actor and critic exist. The trainer collects a short rollout only. GAE, the PPO update and the training loop are not written. |
 | Breakout PCB (Freenove ESP32 WROOM Board) | Designed and passes Prometheus checks and KiCad DRC. **Not ordered, assembled or tested.** |
 | Motor drivers, power supply | Candidates only. Nothing is decided (see `docs/hardware.md`). |
-| ESP32 firmware | Not started. |
+| ESP32 firmware (teleop) | Velocity control with speed, acceleration and travel limits, watchdog and a 100 Hz state report. Compiles; not run on hardware. See `src/firmware/teleop_esp32/README.md`. |
+| Teleop GUI | Pygame window that drives the mallet over serial and logs commands and state to CSV. Tested against a fake device only. See `src/teleop/README.md`. |
 | ROS 2 integration | Not started. |
 
 ## Repository layout
@@ -32,6 +33,8 @@ exists in this repository from what is only planned.
 └── src/
     ├── AI_SIm/                    Pygame simulation and PPO code
     ├── AndroidApp/                Native USB tracker and optional recorder
+    ├── firmware/teleop_esp32/     ESP32 velocity-control firmware (PlatformIO)
+    ├── teleop/                    Teleop GUI, serial protocol, fake ESP32
     ├── perception/
     │   ├── prototype/             Webcam yellow-puck tracker
     │   └── input_testing/         Camera latency test script
@@ -92,5 +95,6 @@ python3 tools/verify_nets.py            # checks the generated netlists against 
 - `docs/architecture.md`: components and data flow
 - `docs/hardware.md`: parts in hand, candidates and open decisions
 - `docs/pcb.md`: connector and pin map, assembly and bring-up checklist
+- `docs/serial-protocol.md`: PC <-> ESP32 messages, units, flags, logging
 - `docs/perception.md`: camera plan, filtering and what the policy receives
 - `docs/training-plan.md`: PPO status and the remaining steps
