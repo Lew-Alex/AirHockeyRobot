@@ -56,6 +56,12 @@ STALL_STEPS              = 120
 # Simulated perception error
 OBSERVATION_POSITION_NOISE = 2.5
 OBSERVATION_VELOCITY_NOISE = 12.0
+# Camera-to-policy delay on the puck, (min, max) in ms, one value picked per round. (0, 0) = off. The mallet is not
+# delayed, its position would come from the encoders
+PUCK_DELAY_MS = (0.0, 0.0)
+# Low-pass filter on the policy's commands before they reach the mallet (time constant in ms, 0 = off), so it cannot
+# flick between directions. The real robot has to run the same filter
+ACTION_SMOOTHING_MS = 0.0
 
 
 # Puck prediction (the two lines it predicts for + the longest time it reports)
@@ -577,6 +583,10 @@ class AirHockeyEnv:
         self.max_steps = max_steps or {"full": 1_800, "defense": DEFENSE_MAX_STEPS, "offense": OFFENSE_MAX_STEPS}[mode]
         self.add_observation_noise = add_observation_noise
         self.rng = random.Random(seed)
+        # Separate from self.rng so turning the delay on does not change which shots a seed gives
+        self.delay_rng = random.Random(seed)
+        self.puck_delay = 0.0   # this round's delay in ms
+        self.puck_history = deque()
 
         # For opponent="self": takes the red side's 12-number observation, gives back a robot action [x, y]
         self.opponent_policy = None
@@ -607,7 +617,9 @@ class AirHockeyEnv:
     def reset(self, seed=None):
         if seed is not None:
             self.rng.seed(seed)
+            self.delay_rng.seed(seed)
 
+        self.puck_delay = self.delay_rng.uniform(*PUCK_DELAY_MS)
         self.step_count = 0
         self.drill = False
         self.strike = False
@@ -625,6 +637,8 @@ class AirHockeyEnv:
         self.robot_touched_last = False   # the robot was the last mallet to touch the puck
         self.banked_since_touch = False   # the puck went off a side wall since that touch
         self.previous_action = pygame.Vector2()   # last command, for the jitter penalty
+        self.smoothed_action = pygame.Vector2()   # the filtered commands, robot and self-play opponent
+        self.smoothed_user_action = pygame.Vector2()
 
         # Robot starts at the top, user at the bottom
         self.robot_position.update(TABLE_RECT.centerx, TABLE_RECT.top + 90)
@@ -685,18 +699,36 @@ class AirHockeyEnv:
                 self.robot_position.update(TABLE_RECT.centerx, TABLE_RECT.top + 90)
 
         self.alignment_error = self._alignment_error()
+        self._restart_puck_history()
 
         return self.observation()
+
+    # Past puck positions and velocities, one per sim step, newest last (for the delay)
+    def _restart_puck_history(self):
+        frames = int(PUCK_DELAY_MS[1] / 1000 / self.dt) + 3
+        self.puck_history = deque([(self.puck_position.copy(), self.puck_velocity.copy())], maxlen=frames)
+
+    # Where the camera saw the puck puck_delay ms ago, blended between the two nearest sim steps
+    def _seen_puck(self):
+        if not self.puck_delay:
+            return self.puck_position, self.puck_velocity
+        frames = self.puck_delay / 1000 / self.dt
+        whole = int(frames)
+        oldest = len(self.puck_history) - 1
+        newer_position, newer_velocity = self.puck_history[-1 - min(whole, oldest)]
+        older_position, older_velocity = self.puck_history[-1 - min(whole + 1, oldest)]
+        return newer_position.lerp(older_position, frames - whole), newer_velocity.lerp(older_velocity, frames - whole)
 
     # The 12 numbers the policy sees (normalized + noisy), the last 4 are the predicted puck x + time at the 2 lines
     # side="user" gives the red mallet's view, flipped so red looks like it is the robot at the top
     # (it still only sees the puck and itself, never the other mallet)
     def observation(self, side="robot"):
+        seen_position, seen_velocity = self._seen_puck()
         if side == "user":
-            puck_position, puck_velocity = mirror_position(self.puck_position), mirror_velocity(self.puck_velocity)
+            puck_position, puck_velocity = mirror_position(seen_position), mirror_velocity(seen_velocity)
             own_position, own_velocity = mirror_position(self.user_position), mirror_velocity(self.user_velocity)
         else:
-            puck_position, puck_velocity = self.puck_position, self.puck_velocity
+            puck_position, puck_velocity = seen_position, seen_velocity
             own_position, own_velocity = self.robot_position, self.robot_velocity
 
         raw = get_observation(
@@ -1049,6 +1081,13 @@ class AirHockeyEnv:
                 return "missed", True, parts
         return "none", False, parts
 
+    # One step of the command filter, updates smoothed in place and returns it
+    def _smooth(self, smoothed, command):
+        if not ACTION_SMOOTHING_MS:
+            return command
+        smoothed += (command - smoothed) * (1 - math.exp(-self.dt * 1000 / ACTION_SMOOTHING_MS))
+        return smoothed
+
     # Plays one step
     def step(self, action, user_action=None):
         if len(action) != 2:
@@ -1062,7 +1101,7 @@ class AirHockeyEnv:
         if clipped_action.length() > 1:
             clipped_action.scale_to_length(1)
 
-        robot_command = clipped_action * MALLET_SPEED
+        robot_command = self._smooth(self.smoothed_action, clipped_action) * MALLET_SPEED
 
         # Scripted opponent for training unless a user action is given
         if user_action is None:
@@ -1094,6 +1133,7 @@ class AirHockeyEnv:
         user_command = normalized_user_action * MALLET_SPEED
         if self.opponent_style == "self" and user_action is None:
             # A copy of the robot gets the robot's acceleration limit and command noise too, so the match is fair
+            user_command = self._smooth(self.smoothed_user_action, normalized_user_action) * MALLET_SPEED
             apply_robot_velocity(self.user_position, self.user_velocity, user_command.x, user_command.y, self.dt, rng=self.rng, top_half=False)
         else:
             apply_user_velocity(
@@ -1163,6 +1203,7 @@ class AirHockeyEnv:
         if self.mode == "full":
             if self.stalled_steps >= STALL_STEPS and goal == 0 and not self.drill and not self.strike and not self.behind and not self.attack:
                 self.puck_position, self.puck_velocity = reset_puck(rng=self.rng)
+                self._restart_puck_history()
                 self.stalled_steps = 0
                 self.robot_touched_last = False
 
@@ -1240,6 +1281,8 @@ class AirHockeyEnv:
             self.robot_score += 1
         elif goal == 1:
             self.user_score += 1
+
+        self.puck_history.append((self.puck_position.copy(), self.puck_velocity.copy()))
 
         info = {
             "goal": goal,
@@ -1426,7 +1469,13 @@ def main():
     parser.add_argument("--opponent", choices=OPPONENT_STYLES, default="passive", help="How the red opponent plays (defense rounds always use a still one)")
     parser.add_argument("--puck_max_speed", type=float, default=None, help="Puck speed limit in px/s, must match what the policy was trained with (default 500)")
     parser.add_argument("--puck_drag", type=float, default=None, help="Puck slowdown in px/s^2, must match training (default 32)")
+    parser.add_argument("--puck_delay", default=None, help="Delay on the puck the policy sees in ms, as min,max (default off)")
+    parser.add_argument("--action_smoothing", type=float, default=None, help="Time constant in ms of the filter on the policy's commands (default off)")
     args = parser.parse_args()
+    if args.action_smoothing is not None:
+        globals()["ACTION_SMOOTHING_MS"] = args.action_smoothing
+    if args.puck_delay is not None:
+        globals()["PUCK_DELAY_MS"] = tuple(map(float, args.puck_delay.split(",")))
     if args.puck_drag is not None:
         globals()["PUCK_DRAG"] = args.puck_drag
     if args.puck_max_speed is not None:

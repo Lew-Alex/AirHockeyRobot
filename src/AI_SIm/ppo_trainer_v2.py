@@ -49,6 +49,8 @@ parser.add_argument("--snapshot_every", type=int, default=20, help="Updates betw
 parser.add_argument("--pool_size", type=int, default=20, help="Most recent copies kept in the self-play pool")
 parser.add_argument("--puck_drag", type=float, default=None, help="Puck slowdown in px/s^2 (simulation.py default is 32)")
 parser.add_argument("--puck_max_speed", type=float, default=None, help="Puck speed limit in px/s (simulation.py default is 500, about 0.85 m/s). Also sets PUCK_SPEED_SCALE so the policy's inputs and the hit reward keep the same range")
+parser.add_argument("--puck_delay", default=None, help="Delay on the puck the policy sees in ms, as min,max (default off)")
+parser.add_argument("--action_smoothing", type=float, default=None, help="Time constant in ms of the filter on the policy's commands (default off)")
 
 # Hyperparameters, each one works like --updates=1000 or --UPDATES=1000
 for name, default in [("updates", 1000), ("rollout_steps", 2048), ("epochs", 10), ("minibatch_size", 256), ("gamma", 0.99), ("lambda", 0.95), ("lr", 3e-4), ("clip", 0.2), ("value_coef", 0.5), ("entropy_coef", 0.0), ("max_grad_norm", 0.5), ("action_repeat", ACTION_REPEAT), ("save_every", 100)]:
@@ -86,6 +88,12 @@ if args.goal_speed_reward is not None:
 
 if args.jitter_penalty is not None:
     simulation.JITTER_PENALTY = args.jitter_penalty
+
+if args.puck_delay is not None:
+    simulation.PUCK_DELAY_MS = tuple(map(float, args.puck_delay.split(",")))
+
+if args.action_smoothing is not None:
+    simulation.ACTION_SMOOTHING_MS = args.action_smoothing
 
 if args.puck_drag is not None:
     simulation.PUCK_DRAG = args.puck_drag

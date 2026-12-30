@@ -144,6 +144,32 @@ VARIANTS = {
                "--jitter_penalty", "-0.02", "--goal_speed_reward", "0", "--reset_std", "0.3",
                "--eval_opponents", "passive,wanderer,chaser,attacker,goalie",
                "--resume", os.path.join(HERE, "checkpoints", "saved", "best_2026-12-25_attack6_seed0.pt")],
+    # Round 21: same as "scripted" plus a 15 to 35 ms delay on the puck, 1 hour from the saved scripted seed 1 best
+    "delay": ["--split", "0.4,0.2,0.2,0.2", "--minutes", "60", "--shot_reward", "0.5", "--bank_reward", "0.1", "--self_play", "0.6",
+               "--lr", "2e-4", "--trap_rounds", "0.3", "--bank_goal_reward", "5", "--control_reward", "1.5",
+               "--jitter_penalty", "-0.02", "--goal_speed_reward", "0", "--reset_std", "0.3", "--puck_delay", "15,35",
+               "--eval_opponents", "passive,wanderer,chaser,attacker,goalie",
+               "--resume", os.path.join(HERE, "checkpoints", "saved", "best_2026-12-25_scripted_seed1.pt")],
+    # Round 22: 9 more hours of "delay" from its seed 0 best, keeping its action noise (no --reset_std)
+    "delay9": ["--split", "0.4,0.2,0.2,0.2", "--minutes", "540", "--shot_reward", "0.5", "--bank_reward", "0.1", "--self_play", "0.6",
+               "--lr", "2e-4", "--trap_rounds", "0.3", "--bank_goal_reward", "5", "--control_reward", "1.5",
+               "--jitter_penalty", "-0.02", "--goal_speed_reward", "0", "--puck_delay", "15,35",
+               "--eval_opponents", "passive,wanderer,chaser,attacker,goalie",
+               "--resume", os.path.join(HERE, "checkpoints", "saved", "best_2026-12-25_delay_seed0.pt")],
+    # Round 23: the "scripted" settings plus the puck delay and a 50 ms command filter (against jitter),
+    # 2 hours from the saved scripted seed 1 best
+    "smooth": ["--split", "0.4,0.2,0.2,0.2", "--minutes", "120", "--shot_reward", "0.5", "--bank_reward", "0.1", "--self_play", "0.6",
+               "--lr", "2e-4", "--trap_rounds", "0.3", "--bank_goal_reward", "5", "--control_reward", "1.5",
+               "--jitter_penalty", "-0.02", "--goal_speed_reward", "0", "--puck_delay", "15,35", "--action_smoothing", "50",
+               "--eval_opponents", "passive,wanderer,chaser,attacker,goalie",
+               "--resume", os.path.join(HERE, "checkpoints", "saved", "best_2026-12-25_scripted_seed1.pt")],
+    # Round 24: the "attack" settings (normal games are all self-play, no delay or smoothing) from the tournament winner,
+    # no time limit: run with a huge --updates and stop it by hand, the checkpoints are kept
+    "long": ["--split", "0.4,0.2,0.2,0.2", "--shot_reward", "0.5", "--bank_reward", "0.1", "--self_play", "1",
+               "--lr", "2e-4", "--trap_rounds", "0.3", "--bank_goal_reward", "5", "--control_reward", "1.5",
+               "--jitter_penalty", "-0.02", "--goal_speed_reward", "0", "--reset_std", "0.3",
+               "--eval_opponents", "passive,wanderer,chaser,attacker,goalie",
+               "--resume", os.path.join(HERE, "checkpoints", "saved", "best_2026-12-27_tournament_attack_seed2.pt")],
 }
 OPPONENTS = ("passive", "wanderer", "chaser", "attacker", "goalie")
 
