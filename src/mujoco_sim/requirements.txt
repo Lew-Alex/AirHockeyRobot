@@ -1,0 +1,7 @@
+mujoco>=3.2
+numpy
+pygame>=2.5
+cascadio
+trimesh
+scipy
+networkx

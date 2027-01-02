@@ -1,0 +1,292 @@
+<!--
+  Air hockey table. Metres. Table centre is the origin, z = 0 is the playing surface.
+  x = across the table, y = along it. The robot (blue) defends +y, the opponent (red) defends -y.
+
+  The looks come from the CAD (assets/, made by convert_cad.py). Collisions use simple shapes with sizes read from it:
+  playing area 0.6614 x 1.3716 m, corner radius 0.09 m, puck and mallet 60 mm across.
+  The CAD has no goal openings, so the 0.25 m goal width is a guess. Puck and mallet masses and the bounce are guesses.
+-->
+<mujoco model="air_hockey">
+  <compiler meshdir="assets"/>
+
+  <!-- Small timestep so the stiff puck contacts are resolved. The motion is planar, so gravity is off -->
+  <option timestep="0.00025" integrator="implicitfast" gravity="0 0 0"/>
+
+  <visual>
+    <global offwidth="1280" offheight="1280"/>
+    <headlight ambient="0.35 0.35 0.35" diffuse="0.3 0.3 0.3" specular="0 0 0"/>
+    <quality offsamples="8"/>
+  </visual>
+
+  <asset>
+    <material name="surface" rgba="0.86 0.88 0.9 1" specular="0.1"/>
+    <material name="rail" rgba="0.12 0.13 0.15 1"/>
+    <material name="marking" rgba="0.75 0.12 0.12 1"/>
+    <material name="wood" rgba="0.55 0.4 0.25 1"/>
+    <material name="aluminium" rgba="0.6 0.62 0.65 1"/>
+    <material name="motor" rgba="0.2 0.2 0.22 1"/>
+    <material name="puck" rgba="1 0.85 0 1"/>
+    <material name="robot" rgba="0.15 0.45 1 1"/>
+    <material name="opponent" rgba="0.9 0.2 0.15 1"/>
+    <material name="floor" rgba="0.25 0.22 0.2 1"/>
+    <material name="belt" rgba="0.05 0.05 0.05 1"/>
+
+    <mesh name="surface" file="surface.stl" inertia="shell"/>
+    <mesh name="rails" file="rails.stl" inertia="shell"/>
+    <mesh name="wood" file="wood.stl" inertia="shell"/>
+    <mesh name="frame" file="frame.stl" inertia="shell"/>
+    <mesh name="motors" file="motors.stl" inertia="shell"/>
+    <mesh name="beam" file="beam.stl" inertia="shell"/>
+    <mesh name="carriage" file="carriage.stl" inertia="shell"/>
+    <mesh name="puck" file="puck.stl" inertia="shell"/>
+  </asset>
+
+  <default>
+    <!-- Only the puck collides: puck (contype 1) against walls and mallets (conaffinity 1) -->
+    <default class="visual">
+      <geom contype="0" conaffinity="0" mass="0"/>
+    </default>
+    <!-- Collision shapes are in group 3, which is not drawn (the CAD meshes are what you see) -->
+    <default class="wall">
+      <geom type="box" contype="0" conaffinity="1" group="3"/>
+    </default>
+    <default class="mallet_joint">
+      <joint type="slide" limited="false"/>
+    </default>
+    <!-- Points the belts pass through, not drawn themselves -->
+    <default class="belt">
+      <site size="0.001" group="4"/>
+    </default>
+  </default>
+
+  <worldbody>
+    <light pos="0.4 0.5 2" dir="-0.2 -0.25 -1" diffuse="0.45 0.45 0.45" specular="0.1 0.1 0.1"/>
+    <light pos="-0.4 -0.5 2" dir="0.2 0.25 -1" diffuse="0.35 0.35 0.35" specular="0.1 0.1 0.1" castshadow="false"/>
+
+    <geom name="floor" class="visual" type="plane" size="3 3 0.1" pos="0 0 -0.75" material="floor"/>
+
+    <!-- The CAD: table, base and the parts of the gantry that stay still -->
+    <geom class="visual" type="mesh" mesh="surface" material="surface"/>
+    <geom class="visual" type="mesh" mesh="rails" material="rail"/>
+    <geom class="visual" type="mesh" mesh="wood" material="wood"/>
+    <geom class="visual" type="mesh" mesh="frame" material="aluminium"/>
+    <geom class="visual" type="mesh" mesh="motors" material="motor"/>
+    <site name="belt_a6" class="belt" pos="-0.3705 0.7490 0.067"/>
+    <site name="belt_a7" class="belt" pos="-0.3699 0.7523 0.067"/>
+    <site name="belt_a8" class="belt" pos="-0.3680 0.7550 0.067"/>
+    <site name="belt_a9" class="belt" pos="-0.3653 0.7569 0.067"/>
+    <site name="belt_a10" class="belt" pos="-0.3620 0.7575 0.067"/>
+    <site name="belt_a11" class="belt" pos="-0.3587 0.7569 0.067"/>
+    <site name="belt_a12" class="belt" pos="-0.3560 0.7550 0.067"/>
+    <site name="belt_a13" class="belt" pos="-0.3541 0.7523 0.067"/>
+    <site name="belt_a14" class="belt" pos="-0.3535 0.7490 0.067"/>
+    <site name="belt_a15" class="belt" pos="-0.3585 -0.0510 0.067"/>
+    <site name="belt_a16" class="belt" pos="-0.3575 -0.0558 0.067"/>
+    <site name="belt_a17" class="belt" pos="-0.3548 -0.0598 0.067"/>
+    <site name="belt_a18" class="belt" pos="-0.3508 -0.0625 0.067"/>
+    <site name="belt_a19" class="belt" pos="-0.3460 -0.0635 0.067"/>
+    <site name="belt_a20" class="belt" pos="0.3460 -0.0635 0.067"/>
+    <site name="belt_a21" class="belt" pos="0.3508 -0.0625 0.067"/>
+    <site name="belt_a22" class="belt" pos="0.3548 -0.0598 0.067"/>
+    <site name="belt_a23" class="belt" pos="0.3575 -0.0558 0.067"/>
+    <site name="belt_a24" class="belt" pos="0.3585 -0.0510 0.067"/>
+    <site name="belt_b6" class="belt" pos="0.3705 0.7490 0.08"/>
+    <site name="belt_b7" class="belt" pos="0.3699 0.7523 0.08"/>
+    <site name="belt_b8" class="belt" pos="0.3680 0.7550 0.08"/>
+    <site name="belt_b9" class="belt" pos="0.3653 0.7569 0.08"/>
+    <site name="belt_b10" class="belt" pos="0.3620 0.7575 0.08"/>
+    <site name="belt_b11" class="belt" pos="0.3587 0.7569 0.08"/>
+    <site name="belt_b12" class="belt" pos="0.3560 0.7550 0.08"/>
+    <site name="belt_b13" class="belt" pos="0.3541 0.7523 0.08"/>
+    <site name="belt_b14" class="belt" pos="0.3535 0.7490 0.08"/>
+    <site name="belt_b15" class="belt" pos="0.3585 -0.0510 0.08"/>
+    <site name="belt_b16" class="belt" pos="0.3575 -0.0558 0.08"/>
+    <site name="belt_b17" class="belt" pos="0.3548 -0.0598 0.08"/>
+    <site name="belt_b18" class="belt" pos="0.3508 -0.0625 0.08"/>
+    <site name="belt_b19" class="belt" pos="0.3460 -0.0635 0.08"/>
+    <site name="belt_b20" class="belt" pos="-0.3460 -0.0635 0.08"/>
+    <site name="belt_b21" class="belt" pos="-0.3508 -0.0625 0.08"/>
+    <site name="belt_b22" class="belt" pos="-0.3548 -0.0598 0.08"/>
+    <site name="belt_b23" class="belt" pos="-0.3575 -0.0558 0.08"/>
+    <site name="belt_b24" class="belt" pos="-0.3585 -0.0510 0.08"/>
+
+    <!-- Markings (flat, visual only, not in the CAD) -->
+    <geom class="visual" type="box" size="0.3307 0.003 0.0002" pos="0 0 0.0002" material="marking"/>
+    <geom class="visual" type="cylinder" size="0.07 0.0002" pos="0 0 0.0001" material="marking"/>
+    <geom class="visual" type="cylinder" size="0.064 0.0002" pos="0 0 0.0003" material="surface"/>
+    <geom class="visual" type="cylinder" size="0.022 0.0002" pos=" 0.17  0.42 0.0002" material="marking"/>
+    <geom class="visual" type="cylinder" size="0.022 0.0002" pos="-0.17  0.42 0.0002" material="marking"/>
+    <geom class="visual" type="cylinder" size="0.022 0.0002" pos=" 0.17 -0.42 0.0002" material="marking"/>
+    <geom class="visual" type="cylinder" size="0.022 0.0002" pos="-0.17 -0.42 0.0002" material="marking"/>
+    <!-- Where the goals are -->
+    <geom class="visual" type="box" size="0.125 0.0065 0.0002" pos="0  0.6922 0.0163" material="marking"/>
+    <geom class="visual" type="box" size="0.125 0.0065 0.0002" pos="0 -0.6922 0.0163" material="marking"/>
+
+    <!-- Collision walls, inner faces on the CAD's rails: straight sides, ends with a goal gap, rounded corners -->
+    <geom name="wall_right" class="wall" size="0.01 0.5958 0.008" pos="0.3407 0 0.008"/>
+    <geom name="wall_left" class="wall" size="0.01 0.5958 0.008" pos="-0.3407 0 0.008"/>
+    <geom name="end_robot_right" class="wall" size="0.05785 0.01 0.008" pos="0.18285 0.6958 0.008"/>
+    <geom name="end_robot_left" class="wall" size="0.05785 0.01 0.008" pos="-0.18285 0.6958 0.008"/>
+    <geom name="end_opponent_right" class="wall" size="0.05785 0.01 0.008" pos="0.18285 -0.6958 0.008"/>
+    <geom name="end_opponent_left" class="wall" size="0.05785 0.01 0.008" pos="-0.18285 -0.6958 0.008"/>
+    <geom name="corner_0" class="wall" size="0.01191 0.01 0.008" pos="0.33984 0.60885 0.008" euler="0 0 97.5"/>
+    <geom name="corner_1" class="wall" size="0.01191 0.01 0.008" pos="0.33309 0.63407 0.008" euler="0 0 112.5"/>
+    <geom name="corner_2" class="wall" size="0.01191 0.01 0.008" pos="0.32004 0.65668 0.008" euler="0 0 127.5"/>
+    <geom name="corner_3" class="wall" size="0.01191 0.01 0.008" pos="0.30158 0.67514 0.008" euler="0 0 142.5"/>
+    <geom name="corner_4" class="wall" size="0.01191 0.01 0.008" pos="0.27897 0.68819 0.008" euler="0 0 157.5"/>
+    <geom name="corner_5" class="wall" size="0.01191 0.01 0.008" pos="0.25375 0.69494 0.008" euler="0 0 172.5"/>
+    <geom name="corner_6" class="wall" size="0.01191 0.01 0.008" pos="-0.25375 0.69494 0.008" euler="0 0 187.5"/>
+    <geom name="corner_7" class="wall" size="0.01191 0.01 0.008" pos="-0.27897 0.68819 0.008" euler="0 0 202.5"/>
+    <geom name="corner_8" class="wall" size="0.01191 0.01 0.008" pos="-0.30158 0.67514 0.008" euler="0 0 217.5"/>
+    <geom name="corner_9" class="wall" size="0.01191 0.01 0.008" pos="-0.32004 0.65668 0.008" euler="0 0 232.5"/>
+    <geom name="corner_10" class="wall" size="0.01191 0.01 0.008" pos="-0.33309 0.63407 0.008" euler="0 0 247.5"/>
+    <geom name="corner_11" class="wall" size="0.01191 0.01 0.008" pos="-0.33984 0.60885 0.008" euler="0 0 262.5"/>
+    <geom name="corner_12" class="wall" size="0.01191 0.01 0.008" pos="-0.33984 -0.60885 0.008" euler="0 0 277.5"/>
+    <geom name="corner_13" class="wall" size="0.01191 0.01 0.008" pos="-0.33309 -0.63407 0.008" euler="0 0 292.5"/>
+    <geom name="corner_14" class="wall" size="0.01191 0.01 0.008" pos="-0.32004 -0.65668 0.008" euler="0 0 307.5"/>
+    <geom name="corner_15" class="wall" size="0.01191 0.01 0.008" pos="-0.30158 -0.67514 0.008" euler="0 0 322.5"/>
+    <geom name="corner_16" class="wall" size="0.01191 0.01 0.008" pos="-0.27897 -0.68819 0.008" euler="0 0 337.5"/>
+    <geom name="corner_17" class="wall" size="0.01191 0.01 0.008" pos="-0.25375 -0.69494 0.008" euler="0 0 352.5"/>
+    <geom name="corner_18" class="wall" size="0.01191 0.01 0.008" pos="0.25375 -0.69494 0.008" euler="0 0 367.5"/>
+    <geom name="corner_19" class="wall" size="0.01191 0.01 0.008" pos="0.27897 -0.68819 0.008" euler="0 0 382.5"/>
+    <geom name="corner_20" class="wall" size="0.01191 0.01 0.008" pos="0.30158 -0.67514 0.008" euler="0 0 397.5"/>
+    <geom name="corner_21" class="wall" size="0.01191 0.01 0.008" pos="0.32004 -0.65668 0.008" euler="0 0 412.5"/>
+    <geom name="corner_22" class="wall" size="0.01191 0.01 0.008" pos="0.33309 -0.63407 0.008" euler="0 0 427.5"/>
+    <geom name="corner_23" class="wall" size="0.01191 0.01 0.008" pos="0.33984 -0.60885 0.008" euler="0 0 442.5"/>
+
+    <body name="puck">
+      <joint name="puck_x" type="slide" axis="1 0 0"/>
+      <joint name="puck_y" type="slide" axis="0 1 0"/>
+      <!-- priority 1: the puck's contact settings are used. solref is (-stiffness, -damping), damping sets the bounce -->
+      <geom name="puck" type="cylinder" size="0.03 0.0075" pos="0 0 0.0075" mass="0.015" group="3"
+            contype="1" conaffinity="0" condim="1" priority="1" solref="-1000000 -67" solimp="0.95 0.95 0.001"/>
+      <geom class="visual" type="mesh" mesh="puck" pos="0 0 0.0075" material="puck"/>
+    </body>
+
+    <!-- The gantry: the beam slides along the table, the carriage slides along the beam. Both joints read as the
+         mallet's position -->
+    <body name="robot_beam">
+      <joint name="robot_y" class="mallet_joint" axis="0 1 0"/>
+      <geom class="visual" type="mesh" mesh="beam" material="aluminium" mass="0.5"/>
+      <site name="belt_a1" class="belt" pos="-0.3460 -0.0126 0.067"/>
+      <site name="belt_a2" class="belt" pos="-0.3508 -0.0116 0.067"/>
+      <site name="belt_a3" class="belt" pos="-0.3548 -0.0089 0.067"/>
+      <site name="belt_a4" class="belt" pos="-0.3575 -0.0049 0.067"/>
+      <site name="belt_a5" class="belt" pos="-0.3585 -0.0001 0.067"/>
+      <site name="belt_a25" class="belt" pos="0.3585 -0.0001 0.067"/>
+      <site name="belt_a26" class="belt" pos="0.3575 0.0047 0.067"/>
+      <site name="belt_a27" class="belt" pos="0.3548 0.0087 0.067"/>
+      <site name="belt_a28" class="belt" pos="0.3508 0.0114 0.067"/>
+      <site name="belt_a29" class="belt" pos="0.3460 0.0124 0.067"/>
+      <site name="belt_b1" class="belt" pos="0.3460 -0.0126 0.08"/>
+      <site name="belt_b2" class="belt" pos="0.3508 -0.0116 0.08"/>
+      <site name="belt_b3" class="belt" pos="0.3548 -0.0089 0.08"/>
+      <site name="belt_b4" class="belt" pos="0.3575 -0.0049 0.08"/>
+      <site name="belt_b5" class="belt" pos="0.3585 -0.0001 0.08"/>
+      <site name="belt_b25" class="belt" pos="-0.3585 -0.0001 0.08"/>
+      <site name="belt_b26" class="belt" pos="-0.3575 0.0047 0.08"/>
+      <site name="belt_b27" class="belt" pos="-0.3548 0.0087 0.08"/>
+      <site name="belt_b28" class="belt" pos="-0.3508 0.0114 0.08"/>
+      <site name="belt_b29" class="belt" pos="-0.3460 0.0124 0.08"/>
+      <body name="robot">
+        <joint name="robot_x" class="mallet_joint" axis="1 0 0"/>
+        <geom name="robot_mallet" type="cylinder" size="0.03 0.012" pos="0 0 0.014" mass="5" group="3"
+              contype="0" conaffinity="1"/>
+        <geom class="visual" type="mesh" mesh="carriage" material="robot"/>
+        <site name="belt_a0" class="belt" pos="-0.0373 -0.0126 0.067"/>
+        <site name="belt_a30" class="belt" pos="0.0377 0.0124 0.067"/>
+        <site name="belt_b0" class="belt" pos="0.0277 -0.0126 0.08"/>
+        <site name="belt_b30" class="belt" pos="-0.0283 0.0124 0.08"/>
+      </body>
+    </body>
+
+    <!-- The CAD has no opponent side: a plain mallet for the person -->
+    <body name="opponent">
+      <joint name="opponent_x" class="mallet_joint" axis="1 0 0"/>
+      <joint name="opponent_y" class="mallet_joint" axis="0 1 0"/>
+      <geom name="opponent_mallet" type="cylinder" size="0.03 0.012" pos="0 0 0.014" mass="5" material="opponent"
+            contype="0" conaffinity="1"/>
+      <geom class="visual" type="cylinder" size="0.013 0.022" pos="0 0 0.048" material="opponent"/>
+    </body>
+
+    <!-- Cameras. Neither height nor angle is the real rig yet.
+         overhead: straight down, robot end at the top of the image
+         tripod: behind and above the robot's end
+         side: three quarter view, for videos -->
+    <camera name="overhead" pos="0 0.04 1.7" xyaxes="1 0 0 0 1 0" fovy="52"/>
+    <camera name="tripod" pos="0 1.35 1.65" xyaxes="-1 0 0 0 -0.809 0.588" fovy="40"/>
+    <!-- What the person playing the red mallet sees: the tripod camera's mirror image, used by teleop.py -->
+    <camera name="player" pos="0 -1.35 1.65" xyaxes="1 0 0 0 0.809 0.588" fovy="40"/>
+    <camera name="side" pos="1.15 1.05 0.95" xyaxes="-0.616 0.788 0 -0.430 -0.336 0.839" fovy="48"/>
+  </worldbody>
+
+  <!-- The two CoreXY belts, drawn only (no physics). They stretch to follow the beam and carriage -->
+  <tendon>
+    <spatial name="belt_a" width="0.0018" material="belt">
+      <site site="belt_a0"/>
+      <site site="belt_a1"/>
+      <site site="belt_a2"/>
+      <site site="belt_a3"/>
+      <site site="belt_a4"/>
+      <site site="belt_a5"/>
+      <site site="belt_a6"/>
+      <site site="belt_a7"/>
+      <site site="belt_a8"/>
+      <site site="belt_a9"/>
+      <site site="belt_a10"/>
+      <site site="belt_a11"/>
+      <site site="belt_a12"/>
+      <site site="belt_a13"/>
+      <site site="belt_a14"/>
+      <site site="belt_a15"/>
+      <site site="belt_a16"/>
+      <site site="belt_a17"/>
+      <site site="belt_a18"/>
+      <site site="belt_a19"/>
+      <site site="belt_a20"/>
+      <site site="belt_a21"/>
+      <site site="belt_a22"/>
+      <site site="belt_a23"/>
+      <site site="belt_a24"/>
+      <site site="belt_a25"/>
+      <site site="belt_a26"/>
+      <site site="belt_a27"/>
+      <site site="belt_a28"/>
+      <site site="belt_a29"/>
+      <site site="belt_a30"/>
+    </spatial>
+    <spatial name="belt_b" width="0.0018" material="belt">
+      <site site="belt_b0"/>
+      <site site="belt_b1"/>
+      <site site="belt_b2"/>
+      <site site="belt_b3"/>
+      <site site="belt_b4"/>
+      <site site="belt_b5"/>
+      <site site="belt_b6"/>
+      <site site="belt_b7"/>
+      <site site="belt_b8"/>
+      <site site="belt_b9"/>
+      <site site="belt_b10"/>
+      <site site="belt_b11"/>
+      <site site="belt_b12"/>
+      <site site="belt_b13"/>
+      <site site="belt_b14"/>
+      <site site="belt_b15"/>
+      <site site="belt_b16"/>
+      <site site="belt_b17"/>
+      <site site="belt_b18"/>
+      <site site="belt_b19"/>
+      <site site="belt_b20"/>
+      <site site="belt_b21"/>
+      <site site="belt_b22"/>
+      <site site="belt_b23"/>
+      <site site="belt_b24"/>
+      <site site="belt_b25"/>
+      <site site="belt_b26"/>
+      <site site="belt_b27"/>
+      <site site="belt_b28"/>
+      <site site="belt_b29"/>
+      <site site="belt_b30"/>
+    </spatial>
+  </tendon>
+</mujoco>
