@@ -13,15 +13,19 @@ WINDOW_WIDTH  = 700
 WINDOW_HEIGHT = 900
 FPS           = 60      # one sim step (dt = 1/60 s) per frame, so the demo runs in real time
 
+# Sizes from the table CAD (see src/mujoco_sim): playing area 1.372 x 0.661 m, rounded corners of radius 0.09 m, puck
+# and mallet 60 mm across. 810 px = 1.372 m, so 1 m is about 590 px
 TABLE_MARGIN = 45
+TABLE_WIDTH  = 390
 TABLE_RECT = pygame.Rect(
+    (WINDOW_WIDTH - TABLE_WIDTH) // 2,
     TABLE_MARGIN,
-    TABLE_MARGIN,
-    WINDOW_WIDTH - 2 * TABLE_MARGIN,
+    TABLE_WIDTH,
     WINDOW_HEIGHT - 2 * TABLE_MARGIN,
 )
+CORNER_RADIUS = 53
 
-GOAL_WIDTH = 230
+GOAL_WIDTH = 148   # 0.25 m, a guess: the CAD has no goal openings
 GOAL_LEFT  = WINDOW_WIDTH // 2 - GOAL_WIDTH // 2
 GOAL_RIGHT = GOAL_LEFT + GOAL_WIDTH
 
@@ -32,12 +36,12 @@ PIXELS_PER_METER = TABLE_RECT.height / (54 * 0.0254)
 
 # Puck / mallet physics
 PUCK_RADIUS              = 18
-MALLET_RADIUS            = 30
+MALLET_RADIUS            = 18
 PUCK_DRAG                = 32.0
 PUCK_MAX_SPEED           = 500.0
 PUCK_SPEED_SCALE         = 500.0   # puck speeds are divided by this for the observation and the hit reward
 MALLET_SPEED             = 4.0 * PIXELS_PER_METER
-MALLET_ACCELERATION      = 20.0 * PIXELS_PER_METER
+MALLET_ACCELERATION      = 40.0 * PIXELS_PER_METER
 MALLET_VELOCITY_NOISE    = 22.0
 SCRIPTED_OPPONENT_SPEED  = 0.20
 ACTION_REPEAT            = 4
@@ -241,6 +245,7 @@ def reset_behind_puck(rng):
             rng.uniform(TABLE_RECT.left + PUCK_RADIUS, TABLE_RECT.right - PUCK_RADIUS),
             rng.uniform(TABLE_RECT.top + PUCK_RADIUS, robot.y - PUCK_RADIUS),
         )
+        keep_inside_corners(position, PUCK_RADIUS)
 
     velocity = pygame.Vector2()
     if rng.random() >= BEHIND_STILL_SHARE:
@@ -297,6 +302,30 @@ def get_observation(puck_position, puck_velocity, robot_position, robot_velocity
         measure(robot_velocity.x, velocity_noise),
         measure(robot_velocity.y, velocity_noise),
     )
+
+
+# Keeps a round thing of this radius inside the table's rounded corners, moving position in place. Returns the outward
+# direction of the corner wall if it was touching it, otherwise None
+def keep_inside_corners(position, radius):
+    center_x = clamp(position.x, TABLE_RECT.left + CORNER_RADIUS, TABLE_RECT.right - CORNER_RADIUS)
+    center_y = clamp(position.y, TABLE_RECT.top + CORNER_RADIUS, TABLE_RECT.bottom - CORNER_RADIUS)
+    offset = pygame.Vector2(position.x - center_x, position.y - center_y)
+
+    # Not past both straight walls' ends, so it is not in a corner
+    if offset.x == 0 or offset.y == 0 or offset.length() <= CORNER_RADIUS - radius:
+        return None
+
+    normal = offset.normalize()
+    position.update(pygame.Vector2(center_x, center_y) + normal * (CORNER_RADIUS - radius))
+    return normal
+
+
+# Stops a mallet that ran into a rounded corner, it can still slide along it
+def keep_mallet_out_of_corners(position, velocity):
+    normal = keep_inside_corners(position, MALLET_RADIUS)
+
+    if normal is not None and velocity.dot(normal) > 0:
+        velocity -= velocity.dot(normal) * normal
 
 
 # Keeps a mallet on its own side of the center line
@@ -356,6 +385,8 @@ def apply_robot_velocity(position, actual_velocity, velocity_x, velocity_y, dt, 
     if position.y != unconstrained_position.y:
         actual_velocity.y = 0.0
 
+    keep_mallet_out_of_corners(position, actual_velocity)
+
 
 # Moves the bottom (user) mallet perfectly
 def apply_user_velocity(position, actual_velocity, velocity_x, velocity_y, dt):
@@ -375,6 +406,8 @@ def apply_user_velocity(position, actual_velocity, velocity_x, velocity_y, dt):
 
     if position.y != unconstrained_position.y:
         actual_velocity.y = 0.0
+
+    keep_mallet_out_of_corners(position, actual_velocity)
 
 
 # Handles a puck + mallet collision, returns True if the puck was actually hit
@@ -444,6 +477,11 @@ def update_puck(position, velocity, dt):
             return -1
         position.y = TABLE_RECT.bottom - PUCK_RADIUS
         velocity.y = -abs(velocity.y)
+
+    # Bounces off a rounded corner (no speed lost, like the straight walls)
+    normal = keep_inside_corners(position, PUCK_RADIUS)
+    if normal is not None and velocity.dot(normal) > 0:
+        velocity -= 2 * velocity.dot(normal) * normal
 
     return 0
 
@@ -836,7 +874,7 @@ class AirHockeyEnv:
         along = behind_offset.dot(shot_direction)                          # negative = behind the puck
         sideways = abs(behind_offset.dot(pygame.Vector2(-shot_direction.y, shot_direction.x)))
 
-        if along < -(PUCK_RADIUS + MALLET_RADIUS) * 0.8 and sideways < 35:
+        if along < -(PUCK_RADIUS + MALLET_RADIUS) * 0.8 and sideways < 25:
             target = self.puck_position
         else:
             target = self.puck_position - shot_direction * (PUCK_RADIUS + MALLET_RADIUS + 50)
@@ -1326,8 +1364,8 @@ class AirHockeyEnv:
 
 # Draws the table only
 def draw_table(surface):
-    pygame.draw.rect(surface, TABLE_COLOR, TABLE_RECT, border_radius=26)
-    pygame.draw.rect(surface, LINE_COLOR, TABLE_RECT, width=4, border_radius=26)
+    pygame.draw.rect(surface, TABLE_COLOR, TABLE_RECT, border_radius=CORNER_RADIUS)
+    pygame.draw.rect(surface, LINE_COLOR, TABLE_RECT, width=4, border_radius=CORNER_RADIUS)
     pygame.draw.line(
         surface,
         LINE_COLOR,
@@ -1335,7 +1373,7 @@ def draw_table(surface):
         (TABLE_RECT.right, TABLE_RECT.centery),
         width=3,
     )
-    pygame.draw.circle(surface, LINE_COLOR, TABLE_RECT.center, 75, width=3)
+    pygame.draw.circle(surface, LINE_COLOR, TABLE_RECT.center, 41, width=3)
     pygame.draw.line(
         surface,
         BACKGROUND,

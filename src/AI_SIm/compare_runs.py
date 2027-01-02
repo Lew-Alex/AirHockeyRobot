@@ -170,6 +170,29 @@ VARIANTS = {
                "--jitter_penalty", "-0.02", "--goal_speed_reward", "0", "--reset_std", "0.3",
                "--eval_opponents", "passive,wanderer,chaser,attacker,goalie",
                "--resume", os.path.join(HERE, "checkpoints", "saved", "best_2026-12-27_tournament_attack_seed2.pt")],
+    # Round 25: the table, puck and mallets are now the CAD's sizes (narrower table, smaller mallets, rounded corners).
+    # "long" settings from the tournament winner for 3 hours, with a bigger self-play pool so it forgets less and more
+    # action noise to re-explore. Run with --puck_max_speed 1772
+    "cad": ["--split", "0.4,0.2,0.2,0.2", "--minutes", "180", "--shot_reward", "0.5", "--bank_reward", "0.1", "--self_play", "1",
+               "--pool_size", "100", "--lr", "2e-4", "--trap_rounds", "0.3", "--bank_goal_reward", "5", "--control_reward", "1.5",
+               "--jitter_penalty", "-0.02", "--goal_speed_reward", "0", "--reset_std", "0.4",
+               "--eval_opponents", "passive,wanderer,chaser,attacker,goalie",
+               "--resume", os.path.join(HERE, "checkpoints", "saved", "best_2026-12-27_tournament_attack_seed2.pt")],
+    # Round 26: "cad" again with the mallet acceleration raised to 50 m/s^2 (MALLET_ACCELERATION), from the best model
+    # of the first 18 minutes of "cad". Run with --puck_max_speed 1772
+    "cad50": ["--split", "0.4,0.2,0.2,0.2", "--minutes", "180", "--shot_reward", "0.5", "--bank_reward", "0.1", "--self_play", "1",
+               "--pool_size", "100", "--lr", "2e-4", "--trap_rounds", "0.3", "--bank_goal_reward", "5", "--control_reward", "1.5",
+               "--jitter_penalty", "-0.02", "--goal_speed_reward", "0", "--reset_std", "0.4",
+               "--eval_opponents", "passive,wanderer,chaser,attacker,goalie",
+               "--resume", os.path.join(HERE, "checkpoints", "saved", "cad_2026-12-30_seed1_accel20.pt")],
+    # Round 27: the "cad50" model shook (it reversed direction on a third of its decisions), so: acceleration down to
+    # 40 m/s^2, a 50 ms filter on its commands, 3x the jitter penalty and 2x the move penalty. From the "cad50" winner.
+    # Run with --puck_max_speed 1772
+    "calm": ["--split", "0.4,0.2,0.2,0.2", "--minutes", "120", "--shot_reward", "0.5", "--bank_reward", "0.1", "--self_play", "1",
+             "--pool_size", "100", "--lr", "2e-4", "--trap_rounds", "0.3", "--bank_goal_reward", "5", "--control_reward", "1.5",
+             "--jitter_penalty", "-0.06", "--move_penalty", "-0.01", "--action_smoothing", "50", "--goal_speed_reward", "0",
+             "--reset_std", "0.35", "--eval_opponents", "passive,wanderer,chaser,attacker,goalie",
+             "--resume", os.path.join(HERE, "checkpoints", "saved", "cad50_2026-12-30_winner_seed0.pt")],
 }
 OPPONENTS = ("passive", "wanderer", "chaser", "attacker", "goalie")
 
