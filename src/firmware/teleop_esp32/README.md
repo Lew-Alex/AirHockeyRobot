@@ -94,7 +94,7 @@ The e-stop input only tells the firmware. The hardware e-stop must still cut the
    With nothing on the inputs every switch reads open, so nothing moves: that is
    intended. `BENCH_MODE 1` ignores the inputs for a bare board on the desk only.
 2. Set `LIM_X_MIN` ... `LIM_Y_MAX` to match where each switch is mounted.
-3. Check the gantry layout: `KINEMATICS_COREXY 0` (one motor per axis) or 1.
+3. Check the gantry layout: `KINEMATICS_COREXY` is 1 (CoreXY, from the CAD). 0 is one motor per axis.
 4. Turn each motor by hand and check the encoder `x`/`y` change in the right
    direction (`ENCODERn_INVERT`). Measure `METERS_PER_COUNT` by moving a known
    distance.

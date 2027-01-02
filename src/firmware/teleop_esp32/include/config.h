@@ -35,8 +35,8 @@
 // ---------------------------------------------------------------- mechanics
 // 0 = Cartesian (motor 1 moves x, motor 2 moves y).
 // 1 = CoreXY / H-bot (motor 1 = x + y, motor 2 = x - y in belt travel).
-// The gantry layout is not written down in docs/ yet: check before running.
-#define KINEMATICS_COREXY  0
+// The CAD's belt and pulley layout is CoreXY (both motors fixed at our end). Motor directions are not tested yet.
+#define KINEMATICS_COREXY  1
 
 // Belt travel per encoder count, in metres. UNMEASURED.
 // Example: 20-tooth GT2 pulley (40 mm per pulley turn), encoder 11 pulses per
